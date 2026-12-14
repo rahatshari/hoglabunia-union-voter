@@ -476,15 +476,16 @@ export const App: React.FC = () => {
 
     const fallbackData: Record<string, Voter[]> = {};
     let villageFolders = [
-      'pathamara',
+      'guabaria',
+      'kalikabari',
+      'godara',
+      'borobadura',
+      'hoglabunia',
+      'charhoglabunia',
       'cotobadura',
-      'village_3',
-      'village_4',
-      'village_5',
-      'village_6',
-      'village_7',
-      'village_8',
-      'village_9',
+      'pathamara',
+      'badnibhanga',
+      'sankibhanga',
     ];
 
     try {
@@ -498,11 +499,23 @@ export const App: React.FC = () => {
       }
     } catch {}
 
+    const defaultVillageNames: Record<string, string> = {
+      guabaria: 'গুয়াবাড়িয়া',
+      kalikabari: 'কালিকা বাড়ি',
+      godara: 'গোদাড়া',
+      borobadura: 'বড় বাদুরা',
+      hoglabunia: 'হোগলাবুনিয়া',
+      charhoglabunia: 'চর হোগলাবুনিয়া',
+      cotobadura: 'ছোট বাদুরা',
+      pathamara: 'পাঠামারা',
+      badnibhanga: 'বদনীভাঙ্গা',
+      sankibhanga: 'সানকিভাঙ্গা',
+    };
+
     for (const folder of villageFolders) {
       try {
-        let vName = folder;
-        if (folder === 'cotobadura') vName = 'ছোট বাদুরা';
-        if (folder === 'pathamara') vName = 'পাঠামারা';
+        let vName = defaultVillageNames[folder] || folder;
+        let vWardNo = '';
 
         try {
           const infoRes = await fetch(getStaticUrl(`villages/${folder}/info.json`));
@@ -510,6 +523,7 @@ export const App: React.FC = () => {
           if (infoRes.ok && infoCt.includes('application/json')) {
             const info = await infoRes.json();
             if (info?.name) vName = info.name;
+            if (info?.wardNo) vWardNo = String(info.wardNo);
           }
         } catch {}
 
@@ -521,7 +535,12 @@ export const App: React.FC = () => {
             const males = await mRes.json();
             if (Array.isArray(males)) {
               list.push(
-                ...males.map((v) => ({ ...v, gender: v.gender || 'পুরুষ', villageName: vName }))
+                ...males.map((v) => ({
+                  ...v,
+                  gender: v.gender || 'পুরুষ',
+                  villageName: vName,
+                  wardNo: v.wardNo || vWardNo || undefined,
+                }))
               );
             }
           }
@@ -534,7 +553,12 @@ export const App: React.FC = () => {
             const females = await fRes.json();
             if (Array.isArray(females)) {
               list.push(
-                ...females.map((v) => ({ ...v, gender: v.gender || 'মহিলা', villageName: vName }))
+                ...females.map((v) => ({
+                  ...v,
+                  gender: v.gender || 'মহিলা',
+                  villageName: vName,
+                  wardNo: v.wardNo || vWardNo || undefined,
+                }))
               );
             }
           }

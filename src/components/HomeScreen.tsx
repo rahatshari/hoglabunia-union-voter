@@ -30,7 +30,13 @@ import {
   Voter,
   VoterAnnotation,
 } from '../types';
-import { convertToBengaliNumbers, isMigrated } from '../lib/bengaliUtils';
+import {
+  convertToBengaliNumbers,
+  convertToEnglishNumbers,
+  isMigrated,
+  resolveVillageWardNo,
+} from '../lib/bengaliUtils';
+import { scoreBengaliFuzzyMatch } from '../lib/bengaliSearchUtils';
 import { getVoterUniqueKey } from '../lib/voterSlipUtils';
 
 interface HomeScreenProps {
@@ -189,9 +195,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }
 
       const maleRatio = activeCount > 0 ? Math.round((malesCount / activeCount) * 100) : 50;
+      const wardNo = resolveVillageWardNo(village, voters[0]?.wardNo, voters[0]?.voterId);
 
       return {
         village,
+        wardNo,
         isDisabledForUsers,
         isLocked,
         activeCount,
@@ -203,10 +211,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       };
     });
 
-    const filtered = villageFilter.trim()
-      ? items.filter((item) =>
-          item.village.toLowerCase().includes(villageFilter.trim().toLowerCase())
-        )
+    const qTrim = villageFilter.trim();
+    const filtered = qTrim
+      ? items.filter((item) => {
+          const qDigits = convertToEnglishNumbers(qTrim).replace(/\D/g, '');
+          const wDigits = convertToEnglishNumbers(item.wardNo).replace(/\D/g, '');
+          if (qDigits && wDigits && parseInt(qDigits, 10) === parseInt(wDigits, 10)) {
+            return true;
+          }
+          return scoreBengaliFuzzyMatch(item.village, qTrim) > 0;
+        })
       : items;
 
     if (sortVillagesByCount) {
@@ -612,6 +626,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           <h3 className="font-extrabold text-base leading-snug truncate group-hover:text-[var(--md-primary)] transition-colors">
                             {item.village}
                           </h3>
+                          {item.wardNo && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full m3-secondary-container shrink-0">
+                              ওয়ার্ড {item.wardNo}
+                            </span>
+                          )}
                           {item.isDisabledForUsers && isAdmin && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--md-error-container)] text-[var(--md-on-error-container)] inline-flex items-center gap-1">
                               <Lock className="w-2.5 h-2.5" />

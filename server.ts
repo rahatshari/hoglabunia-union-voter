@@ -223,6 +223,7 @@ function loadVillagesData() {
     if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) return;
 
     let villageName = defaultName;
+    let villageWardNo = '';
     const infoFiles = ['info.json', 'village.json', 'গ্রাম.json'];
     for (const infoFile of infoFiles) {
       const p = path.join(dirPath, infoFile);
@@ -231,8 +232,11 @@ function loadVillagesData() {
           const info = JSON.parse(fs.readFileSync(p, 'utf8'));
           if (info.name) {
             villageName = info.name;
-            break;
           }
+          if (info.wardNo) {
+            villageWardNo = String(info.wardNo);
+          }
+          if (info.name) break;
         } catch (e) {}
       }
     }
@@ -252,6 +256,7 @@ function loadVillagesData() {
               ...v,
               gender: v.gender || 'পুরুষ',
               villageName,
+              ...(villageWardNo && !v.wardNo ? { wardNo: villageWardNo } : {}),
             }));
             break;
           }
@@ -273,6 +278,7 @@ function loadVillagesData() {
               ...v,
               gender: v.gender || 'মহিলা',
               villageName,
+              ...(villageWardNo && !v.wardNo ? { wardNo: villageWardNo } : {}),
             }));
             break;
           }
@@ -288,9 +294,25 @@ function loadVillagesData() {
     }
   }
 
-  // 1. Scan single JSON files in /villages directory first (Primary)
+  // 1. Scan villages directory respecting villages.json order first
   const villagesDir = path.join(__dirname, 'villages');
   if (fs.existsSync(villagesDir)) {
+    const manifestPath = path.join(villagesDir, 'villages.json');
+    if (fs.existsSync(manifestPath)) {
+      try {
+        const orderedFolders = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        if (Array.isArray(orderedFolders)) {
+          for (const folder of orderedFolders) {
+            if (typeof folder === 'string' && !folder.startsWith('_')) {
+              scanFolder(path.join(villagesDir, folder), folder);
+            }
+          }
+        }
+      } catch (e: any) {
+        console.error('Error reading villages.json:', e.message);
+      }
+    }
+
     const entries = fs.readdirSync(villagesDir, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.isFile() && entry.name.endsWith('.json') && !entry.name.startsWith('_')) {

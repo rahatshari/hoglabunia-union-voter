@@ -15,6 +15,7 @@ import {
   PrintLayoutMode,
   SLIP_DESIGN_STYLES,
   addToSlipQueue,
+  applyVoterWardToCandidate,
   clearSlipQueue,
   createNewCandidateTemplate,
   deleteCandidateProfile,
@@ -247,7 +248,8 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
       }
       setSlipQueue(getSlipQueue());
       const allCands = getAllCandidates();
-      const activeCand = getActiveCandidate();
+      const targetVoter = voter || voterData;
+      const activeCand = applyVoterWardToCandidate(getActiveCandidate(), targetVoter);
       setCandidatesList(allCands);
       setCandidate(activeCand);
       latestCandidateRef.current = activeCand;
@@ -497,13 +499,28 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
     showNotice('🔄 সাধারণ প্রিন্টের সেটিং ডিফল্ট অবস্থায় রিসেট করা হয়েছে!');
   };
 
+  const syncActiveVoterAndWard = (nextVoter: Voter) => {
+    setVoterData(nextVoter);
+    if (nextVoter.villageName) setSelectedVillage(nextVoter.villageName);
+    setCandidate((prev) => {
+      const synced = applyVoterWardToCandidate(prev, nextVoter);
+      latestCandidateRef.current = synced;
+      return synced;
+    });
+  };
+
   const handleSelectDefaultCandidate = (selected: CandidateProfile) => {
     flushPendingCandidateSave();
-    setCandidate(selected);
-    latestCandidateRef.current = selected;
-    setActiveCandidateId(selected.id);
+    const synced = applyVoterWardToCandidate(selected, voterData);
+    setCandidate(synced);
+    latestCandidateRef.current = synced;
+    setActiveCandidateId(synced.id);
+    const updatedList = saveCandidateProfile(synced);
+    setCandidatesList(updatedList);
     showNotice(
-      `📌 "${selected.templateTitle || selected.name}" ডিফল্ট প্রার্থী হিসেবে সেট করা হয়েছে!`
+      `📌 "${synced.templateTitle || synced.name}" সিলেক্ট হয়েছে${
+        synced.wardNo ? ` (ওয়ার্ড নং: ${synced.wardNo})` : ''
+      }!`
     );
   };
 
@@ -517,23 +534,29 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
   };
 
   const handleCreateCustomTemplate = () => {
-    const created = createNewCandidateTemplate(candidate);
-    setCandidatesList(getAllCandidates());
+    const created = applyVoterWardToCandidate(createNewCandidateTemplate(candidate), voterData);
+    const updatedList = saveCandidateProfile(created);
+    setCandidatesList(updatedList);
     setCandidate(created);
+    latestCandidateRef.current = created;
     showNotice('✨ নতুন কাস্টম ভোটার স্লিপ তৈরি ও ডিফল্ট হিসেবে সেট হয়েছে!');
   };
 
   const handleDeleteTemplate = (id: string) => {
     const updated = deleteCandidateProfile(id);
+    const nextCand = applyVoterWardToCandidate(updated[0], voterData);
     setCandidatesList(updated);
-    setCandidate(updated[0]);
+    setCandidate(nextCand);
+    latestCandidateRef.current = nextCand;
     showNotice('🗑️ স্লিপ টেমপ্লেট মুছে ফেলা হয়েছে।');
   };
 
   const handleResetTemplates = () => {
     const reset = resetDefaultCandidates();
+    const nextCand = applyVoterWardToCandidate(reset[0], voterData);
     setCandidatesList(reset);
-    setCandidate(reset[0]);
+    setCandidate(nextCand);
+    latestCandidateRef.current = nextCand;
     showNotice('🔄 সকল ডিফল্ট ভোটার স্লিপ টেমপ্লেট রিসেট করা হয়েছে।');
   };
 
@@ -578,7 +601,7 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
           ? (currentIndex + 1) % list.length
           : (currentIndex - 1 + list.length) % list.length;
     }
-    setVoterData(list[nextIndex]);
+    syncActiveVoterAndWard(list[nextIndex]);
   };
 
   const handleAddSingleToQueue = (v: Voter) => {
@@ -703,11 +726,15 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
 
     try {
       // Pre-render vertical slip preview for the dark progress modal immediately
+      const firstCand =
+        votersToPrint.length > 1 || votersToPrint[0] !== voterData
+          ? applyVoterWardToCandidate(candidate, votersToPrint[0])
+          : candidate;
       const previewCanvas = document.createElement('canvas');
       const prevMetrics = await drawThermalSlipToCanvas(
         previewCanvas,
         votersToPrint[0],
-        candidate,
+        firstCand,
         { pixelScale: 2, previewQuality: true }
       );
       const rotatedPreview = prepareCanvasForThermalPrinter(
@@ -752,13 +779,17 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
 
       for (let i = 0; i < votersToPrint.length; i++) {
         const v = votersToPrint[i];
+        const vCand =
+          votersToPrint.length > 1 || v !== voterData
+            ? applyVoterWardToCandidate(candidate, v)
+            : candidate;
         setBtModalStep('rendering');
         setBtModalStatus(
           votersToPrint.length > 1
             ? `ছবি তৈরি হচ্ছে (${convertToBengaliNumbers(i + 1)}/${convertToBengaliNumbers(votersToPrint.length)}): ${v.name}`
             : 'থার্মাল স্লিপ ছবি তৈরি হচ্ছে...'
         );
-        const metrics = await drawThermalSlipToCanvas(workCanvas, v, candidate, {
+        const metrics = await drawThermalSlipToCanvas(workCanvas, v, vCand, {
           pixelScale: 1,
           previewQuality: false,
         });
@@ -1795,7 +1826,7 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
                     >
                       <button
                         type="button"
-                        onClick={() => setVoterData(item)}
+                        onClick={() => syncActiveVoterAndWard(item)}
                         className="hover:underline cursor-pointer truncate max-w-[120px]"
                       >
                         {convertToBengaliNumbers(idx + 1)}. {item.name}
@@ -2041,7 +2072,7 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setVoterData(voter);
+                        syncActiveVoterAndWard(voter);
                         showNotice('🔄 মূল ভোটারের তথ্য পুনরায় আনা হয়েছে।');
                       }}
                       className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer shrink-0"
@@ -2165,9 +2196,10 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
                     <input
                       type="text"
                       value={voterData.villageName || ''}
-                      onChange={(e) =>
-                        setVoterData({ ...voterData, villageName: e.target.value })
-                      }
+                      onChange={(e) => {
+                        const nextV = { ...voterData, villageName: e.target.value, wardNo: undefined };
+                        syncActiveVoterAndWard(nextV);
+                      }}
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl"
                     />
                   </div>

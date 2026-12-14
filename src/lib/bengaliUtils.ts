@@ -1,4 +1,5 @@
 import { Voter } from '../types';
+import { toBengaliConsonantSkeleton, toBengaliPhonetic } from './bengaliSearchUtils';
 
 export function normalizeBengaliText(str: string | undefined | null): string {
   if (!str) return '';
@@ -25,6 +26,145 @@ export function convertToBengaliNumbers(str: string | number | undefined | null)
     '5': '৫', '6': '৬', '7': '৭', '8': '৮', '9': '৯'
   };
   return String(str).replace(/[0-9]/g, match => numMap[match] || match);
+}
+
+/**
+ * Official 10-village to Ward Number & Polling Center mapping for
+ * ১০ নং হোগলাবুনিয়া ইউনিয়ন (মোরেলগঞ্জ, বাগেরহাট),
+ * derived from EC Voter Area Codes (০১০৯৭৬..০১০৯৮৫), CSV addresses, and EC Gazette.
+ */
+const VOTER_AREA_CODE_TO_WARD: Record<string, string> = {
+  '010976': '০১', // গুয়াবাড়িয়া
+  '010977': '০২', // কালিকা বাড়ি
+  '010978': '০৩', // গোদাড়া
+  '010979': '০৩', // বড় বাদুরা
+  '010980': '০৪', // হোগলাবুনিয়া
+  '010981': '০৫', // চর হোগলাবুনিয়া
+  '010982': '০৬', // ছোট বাদুরা
+  '010983': '০৭', // পাঠামারা
+  '010984': '০৮', // বদনীভাঙ্গা
+  '010985': '০৯', // সানকিভাঙ্গা
+};
+
+const COMPACT_VILLAGE_TO_WARD: Record<string, string> = {
+  গুয়াবাড়িয়া: '০১',
+  গুয়াবাড়ীয়া: '০১',
+  গোয়াবাড়িয়া: '০১',
+  কালিকাবাড়ি: '০২',
+  কালিকাবাড়ী: '০২',
+  গোদাড়া: '০৩',
+  গোদড়া: '০৩',
+  বড়বাদুরা: '০৩',
+  হোগলাবুনিয়া: '০৪',
+  হোগলবুনিয়া: '০৪',
+  চরহোগলাবুনিয়া: '০৫',
+  চরহাগলাবুনিয়া: '০৫',
+  ছোটবাদুরা: '০৬',
+  পাঠামারা: '০৭',
+  বদনীভাঙ্গা: '০৮',
+  বদনীভাংগা: '০৮',
+  বদলীভাঙ্গা: '০৮',
+  সানকিভাঙ্গা: '০৯',
+  সানকিভাংগা: '০৯',
+  সানকীভাঙ্গা: '০৯',
+};
+
+const COMPACT_VILLAGE_TO_POLLING_CENTER: Record<string, string> = {
+  গুয়াবাড়িয়া: '৭৫নং এস. গুয়াবাড়িয়া সরকারি প্রাথমিক বিদ্যালয়',
+  গুয়াবাড়ীয়া: '৭৫নং এস. গুয়াবাড়িয়া সরকারি প্রাথমিক বিদ্যালয়',
+  গোয়াবাড়িয়া: '৭৫নং এস. গুয়াবাড়িয়া সরকারি প্রাথমিক বিদ্যালয়',
+  কালিকাবাড়ি: 'কালিকাবাড়ী আদর্শ মাধ্যমিক বিদ্যালয়',
+  কালিকাবাড়ী: 'কালিকাবাড়ী আদর্শ মাধ্যমিক বিদ্যালয়',
+  গোদাড়া: 'হোগলাবুনিয়া নতুন ইউনিয়ন পরিষদ ভবন',
+  গোদড়া: 'হোগলাবুনিয়া নতুন ইউনিয়ন পরিষদ ভবন',
+  বড়বাদুরা: 'হোগলাবুনিয়া নতুন ইউনিয়ন পরিষদ ভবন',
+  হোগলাবুনিয়া: '৭৮নং হোগলাবুনিয়া বড়বাদুরা সরকারি প্রাথমিক বিদ্যালয়',
+  হোগলবুনিয়া: '৭৮নং হোগলাবুনিয়া বড়বাদুরা সরকারি প্রাথমিক বিদ্যালয়',
+  চরহোগলাবুনিয়া: 'চরহোগলাবুনিয়া মাধ্যমিক বিদ্যালয়',
+  চরহাগলাবুনিয়া: 'চরহোগলাবুনিয়া মাধ্যমিক বিদ্যালয়',
+  ছোটবাদুরা: '৭৯নং ছোট বাদুরা সরকারি প্রাথমিক বিদ্যালয়',
+  পাঠামারা: 'পাঠামারা দারুল কোরআন সিনিয়র মাদ্রাসা',
+  বদনীভাঙ্গা: '৮০নং বি. পাঠামারা সরকারি প্রাথমিক বিদ্যালয়',
+  বদনীভাংগা: '৮০নং বি. পাঠামারা সরকারি প্রাথমিক বিদ্যালয়',
+  বদলীভাঙ্গা: '৮০নং বি. পাঠামারা সরকারি প্রাথমিক বিদ্যালয়',
+  সানকিভাঙ্গা: '৮১নং সানকীভাঙ্গা সরকারি প্রাথমিক বিদ্যালয়',
+  সানকিভাংগা: '৮১নং সানকীভাঙ্গা সরকারি প্রাথমিক বিদ্যালয়',
+  সানকীভাঙ্গা: '৮১নং সানকীভাঙ্গা সরকারি প্রাথমিক বিদ্যালয়',
+};
+
+export const OFFICIAL_POLLING_CENTERS_SET = new Set<string>([
+  ...Object.values(COMPACT_VILLAGE_TO_POLLING_CENTER),
+  'দারুল কোরআন সিনিয়র মাদ্রাসা',
+  'মীরসরাই সরকারি মডেল উচ্চ বিদ্যালয়',
+]);
+
+function compactVillageKey(villageName: string | undefined | null): string {
+  if (!villageName) return '';
+  return normalizeBengaliText(villageName).replace(/[\s,.\-_]+/g, '');
+}
+
+/**
+ * Resolves the official Bengali 2-digit Ward Number (e.g. '০১' .. '০৯')
+ * from explicit voter wardNo, EC 6-digit voter area code prefix, or village name.
+ */
+export function resolveVillageWardNo(
+  villageName?: string | null,
+  voterWardNo?: string | null,
+  voterId?: string | null
+): string {
+  if (voterWardNo && voterWardNo.trim()) {
+    const trimmed = voterWardNo.trim();
+    const digits = convertToEnglishNumbers(trimmed).replace(/\D/g, '');
+    if (digits.length === 1) return convertToBengaliNumbers(`0${digits}`);
+    return trimmed;
+  }
+
+  if (voterId) {
+    const engId = convertToEnglishNumbers(voterId).replace(/\D/g, '');
+    if (engId.length >= 6) {
+      const byCode = VOTER_AREA_CODE_TO_WARD[engId.slice(0, 6)];
+      if (byCode) return byCode;
+    }
+  }
+
+  const key = compactVillageKey(villageName);
+  if (key && COMPACT_VILLAGE_TO_WARD[key]) {
+    return COMPACT_VILLAGE_TO_WARD[key];
+  }
+
+  return '';
+}
+
+export function resolveVillagePollingCenter(
+  villageName?: string | null,
+  voterId?: string | null
+): string {
+  const key = compactVillageKey(villageName);
+  if (key && COMPACT_VILLAGE_TO_POLLING_CENTER[key]) {
+    return COMPACT_VILLAGE_TO_POLLING_CENTER[key];
+  }
+
+  if (voterId) {
+    const engId = convertToEnglishNumbers(voterId).replace(/\D/g, '').slice(0, 6);
+    const codeToVillageKey: Record<string, string> = {
+      '010976': 'গুয়াবাড়িয়া',
+      '010977': 'কালিকাবাড়ি',
+      '010978': 'গোদাড়া',
+      '010979': 'বড়বাদুরা',
+      '010980': 'হোগলাবুনিয়া',
+      '010981': 'চরহোগলাবুনিয়া',
+      '010982': 'ছোটবাদুরা',
+      '010983': 'পাঠামারা',
+      '010984': 'বদনীভাঙ্গা',
+      '010985': 'সানকিভাঙ্গা',
+    };
+    const vKey = codeToVillageKey[engId];
+    if (vKey && COMPACT_VILLAGE_TO_POLLING_CENTER[vKey]) {
+      return COMPACT_VILLAGE_TO_POLLING_CENTER[vKey];
+    }
+  }
+
+  return '';
 }
 
 export function formatDobInput(input: string): string {
@@ -96,12 +236,19 @@ export function prepareVoter(voter: Voter, villageFallback = ''): Voter {
   if (voter._prepared) return voter;
 
   const villageName = voter.villageName || villageFallback;
+  const wardNo = resolveVillageWardNo(villageName, voter.wardNo, voter.voterId);
   const migrated = isMigrated(voter);
 
   const rawDisplayName = voter.name || (migrated ? 'মাইগ্রেট হয়েছে' : '');
   const normName = normalizeBengaliText(rawDisplayName.toLowerCase());
   const normFather = normalizeBengaliText((voter.fatherName || '').toLowerCase());
   const normMother = normalizeBengaliText((voter.motherName || '').toLowerCase());
+  const phoneticName = toBengaliPhonetic(rawDisplayName);
+  const phoneticFather = toBengaliPhonetic(voter.fatherName || '');
+  const phoneticMother = toBengaliPhonetic(voter.motherName || '');
+  const consonantName = toBengaliConsonantSkeleton(rawDisplayName);
+  const consonantFather = toBengaliConsonantSkeleton(voter.fatherName || '');
+  const consonantMother = toBengaliConsonantSkeleton(voter.motherName || '');
   const normDob = convertToEnglishNumbers(voter.dob || '');
   const normSerial = convertToEnglishNumbers(voter.serialNo || '');
   const age = calculateAge(voter.dob);
@@ -111,10 +258,17 @@ export function prepareVoter(voter: Voter, villageFallback = ''): Voter {
   return {
     ...voter,
     villageName,
+    wardNo: wardNo || voter.wardNo,
     _isMigrated: migrated,
     _normName: normName,
     _normFather: normFather,
     _normMother: normMother,
+    _phoneticName: phoneticName,
+    _phoneticFather: phoneticFather,
+    _phoneticMother: phoneticMother,
+    _consonantName: consonantName,
+    _consonantFather: consonantFather,
+    _consonantMother: consonantMother,
     _normDob: normDob,
     _normSerial: normSerial,
     _age: age,

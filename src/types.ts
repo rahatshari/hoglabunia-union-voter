@@ -9,6 +9,7 @@ export interface Voter {
   voterId?: string;
   address?: string;
   villageName?: string;
+  wardNo?: string;
   remarks?: string;
   
   // Normalized / cached fields
@@ -16,6 +17,12 @@ export interface Voter {
   _normName?: string;
   _normFather?: string;
   _normMother?: string;
+  _phoneticName?: string;
+  _phoneticFather?: string;
+  _phoneticMother?: string;
+  _consonantName?: string;
+  _consonantFather?: string;
+  _consonantMother?: string;
   _normDob?: string;
   _normSerial?: string;
   _age?: string;

@@ -31,7 +31,7 @@ import {
   toggleVoterVoted,
   upsertVoterAnnotation,
 } from '../lib/voterTrackerStore';
-import { getActiveCandidate } from '../lib/voterSlipUtils';
+import { applyVoterWardToCandidate, getActiveCandidate } from '../lib/voterSlipUtils';
 import {
   drawThermalSlipToCanvas,
   getThermalDarknessThreshold,
@@ -80,7 +80,9 @@ export const VoterDetailSheet: React.FC<VoterDetailSheetProps> = ({
   const [phoneInput, setPhoneInput] = useState<string>('');
   const [noteInput, setNoteInput] = useState<string>('');
   const [tagInput, setTagInput] = useState<SupportTagType>('');
-  const [candidate, setCandidate] = useState<CandidateProfile>(() => getActiveCandidate());
+  const [candidate, setCandidate] = useState<CandidateProfile>(() =>
+    applyVoterWardToCandidate(getActiveCandidate(), voter)
+  );
 
   // Instant 1-Tap Thermal Print State (matching YouTube Short!)
   const [printModalOpen, setPrintModalOpen] = useState(false);
@@ -100,7 +102,7 @@ export const VoterDetailSheet: React.FC<VoterDetailSheetProps> = ({
     setActiveTab(initialTab);
     setPrintSucceededBanner(false);
     if (voter) {
-      setCandidate(getActiveCandidate());
+      setCandidate(applyVoterWardToCandidate(getActiveCandidate(), voter));
     }
   }, [initialTab, voter]);
 

@@ -12,7 +12,9 @@ import {
   convertToEnglishNumbers,
   isMigrated,
   normalizeBengaliText,
+  resolveVillageWardNo,
 } from './bengaliUtils';
+import { scoreBengaliFuzzyMatch } from './bengaliSearchUtils';
 import { getVoterUniqueKey } from './voterSlipUtils';
 
 const TRACKER_STORAGE_KEY = 'union_voter_campaign_tracker_v1';
@@ -491,118 +493,177 @@ export function filterAndSortVoters(
           }))
       : [];
 
-  const filtered = voters.filter((voter) => {
+  const hasTextSearch = Boolean(
+    (qOmniRaw && !omniSerialRange) || qName || qFather || qMother || qAddress || qProf
+  );
+
+  const scoredResults: Array<{ voter: Voter; score: number }> = [];
+
+  for (const voter of voters) {
     const vMig = voter._isMigrated !== undefined ? voter._isMigrated : isMigrated(voter);
-    if (settings.migrated && !vMig) return false;
-    if (!settings.migrated && vMig) return false;
+    if (settings.migrated && !vMig) continue;
+    if (!settings.migrated && vMig) continue;
 
     // Campaign status filter
     if (qCampaign) {
       const ann = annStore[getVoterUniqueKey(voter)];
-      if (qCampaign === 'starred' && !ann?.starred) return false;
-      if (qCampaign === 'voted' && !ann?.voted) return false;
-      if (qCampaign === 'unvoted' && ann?.voted) return false;
+      if (qCampaign === 'starred' && !ann?.starred) continue;
+      if (qCampaign === 'voted' && !ann?.voted) continue;
+      if (qCampaign === 'unvoted' && ann?.voted) continue;
       if (
         qCampaign === 'has_note' &&
         !((ann?.note && ann.note.trim()) || (ann?.phone && ann.phone.trim()) || ann?.supportTag)
       ) {
-        return false;
+        continue;
       }
-      if (qCampaign === 'supporter' && ann?.supportTag !== 'supporter') return false;
-      if (qCampaign === 'followup' && ann?.supportTag !== 'followup') return false;
+      if (qCampaign === 'supporter' && ann?.supportTag !== 'supporter') continue;
+      if (qCampaign === 'followup' && ann?.supportTag !== 'followup') continue;
     }
 
     // Age group filter
     if (qAgeGroup) {
       const age = getVoterNumericAge(voter.dob);
-      if (age === null) return false;
-      if (qAgeGroup === 'youth' && (age < 18 || age > 25)) return false;
-      if (qAgeGroup === 'working' && (age < 26 || age > 40)) return false;
-      if (qAgeGroup === 'middle' && (age < 41 || age > 60)) return false;
-      if (qAgeGroup === 'senior' && age <= 60) return false;
+      if (age === null) continue;
+      if (qAgeGroup === 'youth' && (age < 18 || age > 25)) continue;
+      if (qAgeGroup === 'working' && (age < 26 || age > 40)) continue;
+      if (qAgeGroup === 'middle' && (age < 41 || age > 60)) continue;
+      if (qAgeGroup === 'senior' && age <= 60) continue;
     }
 
     // Exact serial or explicit range (e.g. 1-20)
     if (qSerialRaw) {
-      if (!matchesExactSerialOrRange(voter, qSerialRaw)) return false;
+      if (!matchesExactSerialOrRange(voter, qSerialRaw)) continue;
     } else if (omniSerialRange) {
       const numSerial = getNumericSerial(voter);
-      if (numSerial < omniSerialRange.min || numSerial > omniSerialRange.max) return false;
+      if (numSerial < omniSerialRange.min || numSerial > omniSerialRange.max) continue;
     }
 
-    // Legacy omni fallback if ever passed
+    let matchScore = 100;
+
+    // Omni multi-token search with phonetic/fuzzy fallback
     if (omniTokens.length > 0) {
       const vVoterId = convertToEnglishNumbers(voter.voterId || '').toLowerCase();
       const vDob = (voter._normDob ?? convertToEnglishNumbers(voter.dob || '')).toLowerCase();
-      const vName = voter._normName ?? normalizeBengaliText((voter.name || '').toLowerCase());
-      const vFather = voter._normFather ?? normalizeBengaliText((voter.fatherName || '').toLowerCase());
-      const vMother = voter._normMother ?? normalizeBengaliText((voter.motherName || '').toLowerCase());
-      const vVillage = normalizeBengaliText((voter.villageName || '').toLowerCase());
-      const vProf = normalizeBengaliText((voter._profession || voter.profession || '').toLowerCase());
-      const vAddr = normalizeBengaliText((voter.address || '').toLowerCase());
 
+      let omniMatched = true;
       for (const tok of omniTokens) {
         const isPureDigits = /^\d+$/.test(tok.eng);
         const serialExact = isPureDigits && getNumericSerial(voter) === parseInt(tok.eng, 10);
-        const matched =
-          serialExact ||
-          (tok.eng && (vVoterId.includes(tok.eng) || vDob.includes(tok.eng))) ||
-          (tok.norm &&
-            (vName.includes(tok.norm) ||
-              vFather.includes(tok.norm) ||
-              vMother.includes(tok.norm) ||
-              vVillage.includes(tok.norm) ||
-              vProf.includes(tok.norm) ||
-              vAddr.includes(tok.norm)));
-        if (!matched) return false;
+        if (serialExact || (tok.eng && (vVoterId.includes(tok.eng) || vDob.includes(tok.eng)))) {
+          continue;
+        }
+        if (!tok.norm) {
+          omniMatched = false;
+          break;
+        }
+        const bestFieldScore = Math.max(
+          scoreBengaliFuzzyMatch(
+            voter.name,
+            tok.norm,
+            voter._normName,
+            voter._phoneticName,
+            voter._consonantName
+          ),
+          scoreBengaliFuzzyMatch(
+            voter.fatherName,
+            tok.norm,
+            voter._normFather,
+            voter._phoneticFather,
+            voter._consonantFather
+          ),
+          scoreBengaliFuzzyMatch(
+            voter.motherName,
+            tok.norm,
+            voter._normMother,
+            voter._phoneticMother,
+            voter._consonantMother
+          ),
+          scoreBengaliFuzzyMatch(voter.villageName, tok.norm),
+          scoreBengaliFuzzyMatch(voter._profession || voter.profession, tok.norm),
+          scoreBengaliFuzzyMatch(voter.address, tok.norm)
+        );
+        if (bestFieldScore === 0) {
+          omniMatched = false;
+          break;
+        }
+        if (bestFieldScore < matchScore) matchScore = bestFieldScore;
       }
+      if (!omniMatched) continue;
     }
 
     if (qName) {
-      const vName = voter._normName ?? normalizeBengaliText((voter.name || '').toLowerCase());
-      if (!vName.includes(qName)) return false;
+      const s = scoreBengaliFuzzyMatch(
+        voter.name,
+        qName,
+        voter._normName,
+        voter._phoneticName,
+        voter._consonantName
+      );
+      if (s === 0) continue;
+      if (s < matchScore) matchScore = s;
     }
     if (qFather) {
-      const vFather = voter._normFather ?? normalizeBengaliText((voter.fatherName || '').toLowerCase());
-      if (!vFather.includes(qFather)) return false;
+      const s = scoreBengaliFuzzyMatch(
+        voter.fatherName,
+        qFather,
+        voter._normFather,
+        voter._phoneticFather,
+        voter._consonantFather
+      );
+      if (s === 0) continue;
+      if (s < matchScore) matchScore = s;
     }
     if (qMother) {
-      const vMother = voter._normMother ?? normalizeBengaliText((voter.motherName || '').toLowerCase());
-      if (!vMother.includes(qMother)) return false;
+      const s = scoreBengaliFuzzyMatch(
+        voter.motherName,
+        qMother,
+        voter._normMother,
+        voter._phoneticMother,
+        voter._consonantMother
+      );
+      if (s === 0) continue;
+      if (s < matchScore) matchScore = s;
     }
     if (qDob) {
       const vDob = voter._normDob ?? convertToEnglishNumbers(voter.dob || '');
-      if (!vDob.includes(qDob)) return false;
+      if (!vDob.includes(qDob)) continue;
     }
     if (qVoterId) {
       const vId = convertToEnglishNumbers(voter.voterId || '').replace(/\s+/g, '');
-      if (!vId.includes(qVoterId)) return false;
+      if (!vId.includes(qVoterId)) continue;
     }
     if (qAddress) {
-      const vAddr = normalizeBengaliText(
-        `${voter.address || ''} ${voter.villageName || ''}`.toLowerCase()
-      );
-      if (!vAddr.includes(qAddress)) return false;
+      const combinedAddr = `${voter.address || ''} ${voter.villageName || ''}`;
+      const s = scoreBengaliFuzzyMatch(combinedAddr, qAddress);
+      if (s === 0) continue;
+      if (s < matchScore) matchScore = s;
     }
     if (qProf) {
       const vProf = (voter._profession || voter.profession || '').trim();
-      if (vProf !== qProf && !normalizeBengaliText(vProf.toLowerCase()).includes(normalizeBengaliText(qProf.toLowerCase()))) {
-        return false;
-      }
+      const s =
+        vProf === qProf ? 100 : scoreBengaliFuzzyMatch(vProf, qProf);
+      if (s === 0) continue;
+      if (s < matchScore) matchScore = s;
     }
     if (qGender) {
       const vGender = (voter._gender || voter.gender || '').trim();
-      if (vGender !== qGender) return false;
+      if (vGender !== qGender) continue;
     }
 
-    return true;
-  });
-
-  if (sortBy === 'serial_asc') {
-    return filtered;
+    scoredResults.push({ voter, score: matchScore });
   }
 
-  const sorted = [...filtered];
+  if (sortBy === 'serial_asc') {
+    if (hasTextSearch) {
+      scoredResults.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return getNumericSerial(a.voter) - getNumericSerial(b.voter);
+      });
+    }
+    return scoredResults.map((item) => item.voter);
+  }
+
+  const sorted = scoredResults.map((item) => item.voter);
   if (sortBy === 'serial_desc') {
     sorted.sort((a, b) => getNumericSerial(b) - getNumericSerial(a));
   } else if (sortBy === 'name_asc') {
@@ -625,6 +686,7 @@ export function filterAndSortVoters(
 
 export function formatVoterShareText(voter: Voter): string {
   const ageText = calculateAge(voter.dob) ? ` ${calculateAge(voter.dob)}` : '';
+  const resolvedWard = resolveVillageWardNo(voter.villageName, voter.wardNo, voter.voterId);
   const lines = [
     `🗳️ *ইউনিয়ন ভোটার তথ্য*`,
     `━━━━━━━━━━━━━━━━━━`,
@@ -636,7 +698,11 @@ export function formatVoterShareText(voter: Voter): string {
     `📅 জন্ম তারিখ: ${voter.dob || '-'}${ageText}`,
     `💼 পেশা: ${voter.profession || '-'}`,
   ];
-  if (voter.villageName) lines.push(`🏡 গ্রাম: ${voter.villageName}`);
+  if (voter.villageName) {
+    lines.push(
+      `🏡 গ্রাম: ${voter.villageName}${resolvedWard ? ` (${resolvedWard} নং ওয়ার্ড)` : ''}`
+    );
+  }
   if (voter.address) lines.push(`📍 ঠিকানা: ${voter.address}`);
   if (isMigrated(voter)) lines.push(`🚫 স্ট্যাটাস: স্থানান্তরিত/কর্তিত`);
   return lines.join('\n');

@@ -1,5 +1,12 @@
 import { CandidateProfile, SlipDesignStyle, Voter, VoterInfoFillMode } from '../types';
-import { normalizeBengaliText, convertToEnglishNumbers } from './bengaliUtils';
+import {
+  normalizeBengaliText,
+  convertToEnglishNumbers,
+  OFFICIAL_POLLING_CENTERS_SET,
+  resolveVillagePollingCenter,
+  resolveVillageWardNo,
+} from './bengaliUtils';
+import { scoreBengaliFuzzyMatch } from './bengaliSearchUtils';
 
 // Clean SVG Data URI builder for built-in election symbols
 function svgSymbolDataUri(svgContent: string): string {
@@ -656,34 +663,105 @@ export function findFamilyMembers(target: Voter, allVoters: Voter[]): Voter[] {
   });
 }
 
+function syncTemplateWardText(text: string | undefined, wardNo: string): string | undefined {
+  if (!text || !wardNo) return text;
+  return text
+    .replace(/[০-৯0-9]{1,2}(\s*নং\s*(?:ওয়ার্ড|ওয়ার্ড))/g, `${wardNo}$1`)
+    .replace(/((?:ওয়ার্ড|ওয়ার্ড)(?:\s*নং)?\s*[:ঃ]\s*)[০-৯0-9]{1,2}/g, `$1${wardNo}`);
+}
+
 /**
- * Search voters across pool by query (Name, Father, Mother, Serial, Voter ID)
+ * Automatically populates `wardNo`, `voterArea`, default/official `pollingCenter`,
+ * and any ward number mentions inside candidate template texts based on the target voter's village.
+ */
+export function applyVoterWardToCandidate(
+  cand: CandidateProfile,
+  targetVoter?: Voter | null
+): CandidateProfile {
+  if (!targetVoter) return cand;
+
+  const autoWard = resolveVillageWardNo(
+    targetVoter.villageName,
+    targetVoter.wardNo,
+    targetVoter.voterId
+  );
+  const autoCenter = resolveVillagePollingCenter(targetVoter.villageName, targetVoter.voterId);
+  const nextArea = targetVoter.villageName || cand.voterArea;
+  const nextWard = autoWard || cand.wardNo;
+
+  const currentCenter = (cand.pollingCenter || '').trim();
+  const shouldSyncCenter =
+    Boolean(autoCenter) &&
+    (!currentCenter || OFFICIAL_POLLING_CENTERS_SET.has(currentCenter));
+
+  return {
+    ...cand,
+    wardNo: nextWard,
+    voterArea: nextArea,
+    ...(shouldSyncCenter ? { pollingCenter: autoCenter } : {}),
+    constituencyText: syncTemplateWardText(cand.constituencyText, nextWard) || cand.constituencyText,
+    footerLeftText: syncTemplateWardText(cand.footerLeftText, nextWard) || cand.footerLeftText,
+    footerRightText: syncTemplateWardText(cand.footerRightText, nextWard) || cand.footerRightText,
+  };
+}
+
+/**
+ * Search voters across pool by query (Name, Father, Mother, Serial, Voter ID) with phonetic & typo-tolerant matching
  */
 export function searchVotersForSlipQueue(query: string, pool: Voter[], limit = 30): Voter[] {
   const q = query.trim();
   if (!q) return [];
 
   const qNorm = normalizeBengaliText(q.toLowerCase());
-  const qEng = convertToEnglishNumbers(q);
+  const qEng = convertToEnglishNumbers(q).replace(/\s+/g, '');
+  const isDigitsOnly = /^\d+$/.test(qEng);
 
-  const results: Voter[] = [];
+  const scored: Array<{ voter: Voter; score: number }> = [];
   for (const v of pool) {
     if (v._isMigrated) continue;
     const serial = v._normSerial ?? convertToEnglishNumbers(v.serialNo || '');
     const voterId = convertToEnglishNumbers(v.voterId || '');
-    const name = v._normName ?? normalizeBengaliText((v.name || '').toLowerCase());
-    const father = v._normFather ?? normalizeBengaliText((v.fatherName || '').toLowerCase());
-    const mother = v._normMother ?? normalizeBengaliText((v.motherName || '').toLowerCase());
 
-    if (
-      (qEng && (serial === qEng || serial.includes(qEng) || voterId.includes(qEng))) ||
-      (qNorm && (name.includes(qNorm) || father.includes(qNorm) || mother.includes(qNorm)))
-    ) {
-      results.push(v);
-      if (results.length >= limit) break;
+    let bestScore = 0;
+    if (qEng && isDigitsOnly) {
+      const sInt = parseInt(serial, 10);
+      const qInt = parseInt(qEng, 10);
+      if (!isNaN(sInt) && sInt === qInt) {
+        bestScore = 100;
+      } else if (voterId.includes(qEng)) {
+        bestScore = 95;
+      } else if (serial.includes(qEng)) {
+        bestScore = 80;
+      }
+    }
+
+    if (bestScore === 0 && qNorm) {
+      bestScore = Math.max(
+        scoreBengaliFuzzyMatch(v.name, qNorm, v._normName, v._phoneticName, v._consonantName),
+        scoreBengaliFuzzyMatch(
+          v.fatherName,
+          qNorm,
+          v._normFather,
+          v._phoneticFather,
+          v._consonantFather
+        ),
+        scoreBengaliFuzzyMatch(
+          v.motherName,
+          qNorm,
+          v._normMother,
+          v._phoneticMother,
+          v._consonantMother
+        )
+      );
+    }
+
+    if (bestScore > 0) {
+      scored.push({ voter: v, score: bestScore });
     }
   }
-  return results;
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map((s) => s.voter);
 }
 
 // ============================================================================
@@ -1124,27 +1202,33 @@ export async function printVoterSlips(
   // 1. Render for Mini Bluetooth POS Thermal Printer (58mm / 80mm) - NO QR CODE
   if (isThermal) {
     const thermalSlipsHTML = voters
-      .map((voter) => {
+      .map((voter, idx) => {
+        const vCfg =
+          voters.length > 1 || !config.wardNo
+            ? applyVoterWardToCandidate(config, voter)
+            : idx === 0
+            ? config
+            : applyVoterWardToCandidate(config, voter);
         return `
         <div class="thermal-ticket">
-          <div class="th-religious">${config.religiousHeader || 'বিসমিল্লাহির রাহমানির রাহিম'}</div>
-          <div class="th-election">${config.electionTitle || ''}</div>
-          ${config.constituencyText ? `<div class="th-subtitle">${config.constituencyText}</div>` : ''}
-          <div class="th-subtitle">${config.electionSubtitle || ''}</div>
+          <div class="th-religious">${vCfg.religiousHeader || 'বিসমিল্লাহির রাহমানির রাহিম'}</div>
+          <div class="th-election">${vCfg.electionTitle || ''}</div>
+          ${vCfg.constituencyText ? `<div class="th-subtitle">${vCfg.constituencyText}</div>` : ''}
+          <div class="th-subtitle">${vCfg.electionSubtitle || ''}</div>
           <div class="th-dashed">--------------------------------</div>
 
           <div class="th-candidate-box">
             <div class="th-cand-row">
               <div class="th-symbol-col">
                 <img src="${symbolImg}" alt="মার্কা" class="th-symbol-img" />
-                <div class="th-symbol-name">${config.symbolName}</div>
-                <div class="th-symbol-btn">${config.symbolCallout || 'ভোট দিন'}</div>
+                <div class="th-symbol-name">${vCfg.symbolName}</div>
+                <div class="th-symbol-btn">${vCfg.symbolCallout || 'ভোট দিন'}</div>
               </div>
 
               <div class="th-cand-center">
-                <div class="th-badge">${config.candidateBadge || 'পদপ্রার্থী'}</div>
-                <div class="th-candidate-name">${config.candidateName || config.name} ${config.candidateSuffix || 'কে'}</div>
-                <div class="th-post-title">${config.postTitle || ''}</div>
+                <div class="th-badge">${vCfg.candidateBadge || 'পদপ্রার্থী'}</div>
+                <div class="th-candidate-name">${vCfg.candidateName || vCfg.name} ${vCfg.candidateSuffix || 'কে'}</div>
+                <div class="th-post-title">${vCfg.postTitle || ''}</div>
               </div>
 
               <div class="th-photo-col">
@@ -1157,10 +1241,10 @@ export async function printVoterSlips(
           <div class="th-dashed">================================</div>
 
           <div class="th-center-box">
-            <div><b>ভোট কেন্দ্র:</b> ${config.pollingCenter}</div>
+            <div><b>ভোট কেন্দ্র:</b> ${vCfg.pollingCenter}</div>
             <div class="th-flex">
-              <div><b>এলাকা:</b> ${voter.villageName || config.voterArea}</div>
-              <div><b>ওয়ার্ড নং:</b> ${config.wardNo}</div>
+              <div><b>এলাকা:</b> ${voter.villageName || vCfg.voterArea}</div>
+              <div><b>ওয়ার্ড নং:</b> ${vCfg.wardNo}</div>
             </div>
           </div>
 
@@ -1179,7 +1263,7 @@ export async function printVoterSlips(
           </div>
 
           <div class="th-dashed">================================</div>
-          <div class="th-footer">${config.footerCenterText || DEFAULT_SLIP_FOOTER_TEXT}</div>
+          <div class="th-footer">${vCfg.footerCenterText || DEFAULT_SLIP_FOOTER_TEXT}</div>
           <div class="th-cut-space">.</div>
         </div>
       `;
@@ -1243,7 +1327,15 @@ export async function printVoterSlips(
   }
 
   // 2. Standard A4 / Multi-Voter Normal Print across all 6 Slip Design Styles
-  const slipsHTML = voters.map((v) => renderSlipCardByStyleHTML(v, config, colorMode)).join('');
+  const slipsHTML = voters
+    .map((v) =>
+      renderSlipCardByStyleHTML(
+        v,
+        voters.length > 1 || !config.wardNo ? applyVoterWardToCandidate(config, v) : config,
+        colorMode
+      )
+    )
+    .join('');
   const pageOrientation = config.customSettings?.orientation === 'landscape' ? 'landscape' : 'portrait';
   const stylesheet = getSlipCardStylesheet(config, mode, isSheet || voters.length > 1);
 
