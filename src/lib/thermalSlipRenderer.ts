@@ -569,7 +569,7 @@ export async function drawThermalSlipToCanvas(
         rawRows.push(
           { text: 'ভোটারের নাম: ..................................................................', basePx: 19, weight: 900, maxLines: 1 },
           { text: 'ভোটার আইডি: ....................................   ক্রমিক: ....................', basePx: 16.5, weight: 800, maxLines: 1 },
-          { text: 'পিতা / স্বামী: ...................................................................', basePx: 16.5, weight: 800, maxLines: 1 },
+          { text: 'পিতা: ...................................................................', basePx: 16.5, weight: 800, maxLines: 1 },
           { text: 'মাতার নাম: .....................................................................', basePx: 16.5, weight: 800, maxLines: 1 },
           { text: 'জন্ম তারিখ: ..............................   ঠিকানা: ............................', basePx: 16, weight: 700, maxLines: 1 }
         );
@@ -590,7 +590,7 @@ export async function drawThermalSlipToCanvas(
         }
         if (cs.showFather) {
           rawRows.push({
-            text: `পিতা/স্বামী: ${voter.fatherName || '-'}`,
+            text: `পিতা: ${voter.fatherName || '-'}`,
             basePx: 17.5,
             weight: 800,
             maxLines: 2,
@@ -712,17 +712,18 @@ export async function drawThermalSlipToCanvas(
   }
 
   // ===========================================================================
-  // YOUTUBE VIDEO REFERENCE 2-COLUMN SPLIT-BOX THERMAL SLIP ('video_split')
-  // Left Column (44%): Centered Campaign Greeting + Slogan on Top,
-  //                    Portrait Photo + Election Symbol & Callout Side-by-Side on Bottom.
-  // Right Column (56%): Polling Center/Ward Header + Solid Horizontal Divider on Top,
-  //                     Clean Crisp Uncluttered Voter Rows Below.
-  // Outside Bottom Margin: Clean Centered Footer Line below the Box Border.
+  // 2-COLUMN SPLIT-BOX LANDSCAPE THERMAL SLIP ('video_split') — 58mm × 108mm
+  // Left Column (50%): Religious Header + Election Title + Ward Subtitle,
+  //                    Dashed Divider, then 3-part row:
+  //                    [Framed Portrait + 'প্রার্থী'] | [Black Post Badge + Name + Callout + Slogan] | [Symbol + 'মার্কা: ...']
+  // Right Column (50%): Top Solid Bar, Polling Center, Area (L) + Ward No (R),
+  //                     Dashed Divider, Boxed [ক্রমিক | নাম], Voter Details Rows,
+  //                     Bottom Dashed Divider + Centered Footer inside box.
   // ===========================================================================
   if (!cs.voterOnlyMode && cs.orientation === 'landscape' && cs.thermalSlipStyle !== 'classic') {
-    const cardHeight = rollDots; // 384px (58mm) or 576px (80mm)
-    const baseLandscapeWidth = cs.paperWidthMm === 80 ? 912 : 640; // 114mm or 80mm slip length
-    const extraScale = Math.max(1, (cs.voterFontScale + spacing - 1) * 0.48);
+    const cardHeight = rollDots; // 384px (58mm roll) or 576px (80mm roll)
+    const baseLandscapeWidth = cs.paperWidthMm === 80 ? 1296 : 864; // 162mm (80mm) or 108mm (58mm)
+    const extraScale = Math.max(1, (cs.voterFontScale + spacing - 1) * 0.35);
     const cardWidth = Math.ceil((baseLandscapeWidth * extraScale) / 8) * 8;
 
     const targetPhysW = Math.round(cardWidth * pixelScale);
@@ -738,35 +739,39 @@ export async function drawThermalSlipToCanvas(
       ctx.fillStyle = inkColor;
       ctx.textBaseline = 'top';
 
-      const outerPad = Math.max(6, Math.round(cs.paddingMm * 4.5));
-      const footerBandH = cs.showFooter ? Math.round(21 * baseScale) : 0;
+      const outerPad = Math.max(3, Math.round(cs.paddingMm * 2));
       const boxX = outerPad;
       const boxY = outerPad;
       const boxW = cardWidth - outerPad * 2;
-      const boxH = cardHeight - outerPad * 2 - footerBandH;
+      const boxH = cardHeight - outerPad * 2;
 
-      // 1. Crisp Outer Box Border (leaving bottom margin strip outside the box for footer!)
+      // 1. Crisp Outer Rectangular Box Border
       if (cs.borderStyle !== 'none') {
         ctx.save();
         ctx.strokeStyle = inkColor;
         if (cs.borderStyle === 'dashed') {
-          ctx.lineWidth = 1.6;
-          ctx.setLineDash([6, 4]);
+          ctx.lineWidth = 1.9 * baseScale;
+          ctx.setLineDash([6 * baseScale, 4 * baseScale]);
           ctx.strokeRect(boxX, boxY, boxW, boxH);
         } else if (cs.borderStyle === 'double') {
-          ctx.lineWidth = 1.8;
+          ctx.lineWidth = 2.1 * baseScale;
           ctx.strokeRect(boxX, boxY, boxW, boxH);
-          ctx.lineWidth = 1.0;
-          ctx.strokeRect(boxX + 3.5, boxY + 3.5, boxW - 7, boxH - 7);
+          ctx.lineWidth = 1.0 * baseScale;
+          ctx.strokeRect(
+            boxX + 3.5 * baseScale,
+            boxY + 3.5 * baseScale,
+            boxW - 7 * baseScale,
+            boxH - 7 * baseScale
+          );
         } else {
-          ctx.lineWidth = 1.7;
+          ctx.lineWidth = 2.1 * baseScale;
           ctx.strokeRect(boxX, boxY, boxW, boxH);
         }
         ctx.restore();
       }
 
-      // 2. Full-Height Vertical Divider Splitting Campaign Column (44%) & Voter Column (56%)
-      const candColW = Math.round(boxW * 0.44);
+      // 2. Full-Height Vertical Divider Splitting Left (50%) & Right (50%) Columns
+      const candColW = Math.round(boxW * 0.5);
       const voterColW = boxW - candColW;
       const candOnRight = Boolean(cs.swapPhotoSymbol);
       const candColX = candOnRight ? boxX + voterColW : boxX;
@@ -775,210 +780,338 @@ export async function drawThermalSlipToCanvas(
 
       ctx.save();
       ctx.strokeStyle = inkColor;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.9 * baseScale;
       ctx.beginPath();
       ctx.moveTo(divX, boxY);
       ctx.lineTo(divX, boxY + boxH);
       ctx.stroke();
       ctx.restore();
 
+      const areaName = (voter.villageName || config.voterArea || '').trim();
+      const wardNoText = (config.wardNo || voter.wardNo || '').trim();
+
       // =======================================================================
-      // 3. CAMPAIGN COLUMN (Top: Greeting & Slogan, Bottom: Photo + Symbol Side-by-Side)
+      // 3. LEFT COLUMN: CAMPAIGN HEADER + DASHED LINE + [PHOTO | INFO | SYMBOL]
       // =======================================================================
-      const cPadX = Math.round(8 * baseScale);
-      const cPadY = Math.round(8 * baseScale);
+      const cPadX = Math.round(9 * baseScale);
       const cInnerX = candColX + cPadX;
       const cInnerW = candColW - cPadX * 2;
       const cMidX = cInnerX + cInnerW / 2;
-      let cy = boxY + cPadY;
+      let cy = boxY + Math.round(7 * baseScale);
 
-      const candDisplayName = (config.candidateName || config.name || '').trim();
-      const symCallout = (
-        config.symbolCallout || `${config.symbolName || ''} মার্কায় ভোট দিন`
-      ).trim();
-
-      const resolvedGreeting =
-        (config.greetingText && config.greetingText.trim()) ||
-        (candDisplayName
-          ? `${candDisplayName} এর সালাম নিন, ${symCallout}।`
-          : symCallout);
-
-      // Optional compact religious header if user wants, or clean greeting right at top like video
       ctx.textAlign = 'center';
       ctx.fillStyle = inkColor;
 
-      if (resolvedGreeting) {
-        const gFontPx = Math.round(12.6 * cScale);
-        ctx.font = `800 ${gFontPx}px ${BENGALI_FONT_STACK}`;
-        const gLines = wrapCanvasText(ctx, resolvedGreeting, cInnerW).slice(0, 3);
-        const gStep = Math.round(gFontPx * 1.28 * spacing);
-        for (const gl of gLines) {
-          ctx.fillText(gl, cMidX, cy);
-          cy += gStep;
-        }
-        cy += Math.round(4 * baseScale);
+      // 3a. Religious Header ("বিসমিল্লাহির রাহমানির রাহিম")
+      if (cs.showReligiousHeader && (config.religiousHeader || 'বিসমিল্লাহির রাহমানির রাহিম')) {
+        const relPx = Math.round(15 * hScale);
+        ctx.font = `800 ${relPx}px ${BENGALI_FONT_STACK}`;
+        ctx.fillText(
+          (config.religiousHeader || 'বিসমিল্লাহির রাহমানির রাহিম').trim(),
+          cMidX,
+          cy,
+          cInnerW
+        );
+        cy += Math.round(relPx * 1.22);
       }
 
-      if (cs.showSlogan && config.sloganText?.trim()) {
-        const sFontPx = Math.round(11.3 * hScale);
-        ctx.font = `700 ${sFontPx}px ${BENGALI_FONT_STACK}`;
-        const sLines = wrapCanvasText(ctx, config.sloganText.trim(), cInnerW).slice(0, 3);
-        const sStep = Math.round(sFontPx * 1.26 * spacing);
-        for (const sl of sLines) {
-          ctx.fillText(sl, cMidX, cy);
-          cy += sStep;
-        }
-        cy += Math.round(4 * baseScale);
-      } else if (cs.showElectionTitle && config.electionTitle?.trim()) {
-        const eFontPx = Math.round(10.8 * hScale);
-        ctx.font = `700 ${eFontPx}px ${BENGALI_FONT_STACK}`;
-        const eLines = wrapCanvasText(ctx, config.electionTitle.trim(), cInnerW).slice(0, 2);
-        const eStep = Math.round(eFontPx * 1.25 * spacing);
-        for (const el of eLines) {
-          ctx.fillText(el, cMidX, cy);
-          cy += eStep;
-        }
-        cy += Math.round(4 * baseScale);
+      // 3b. Election Title ("আসন্ন ইউনিয়ন পরিষদ নির্বাচনে")
+      if (cs.showElectionTitle && (config.electionTitle || '').trim()) {
+        const elPx = Math.round(20 * hScale);
+        ctx.font = `900 ${elPx}px ${BENGALI_FONT_STACK}`;
+        ctx.fillText(config.electionTitle.trim(), cMidX, cy, cInnerW);
+        cy += Math.round(elPx * 1.24);
       }
 
-      // Bottom Side-by-Side Media Area (Portrait Photo on Left + Symbol & Callout on Right)
-      const mediaTopY = Math.max(cy + 2, boxY + Math.round(boxH * 0.42));
-      const mediaBottomY = boxY + boxH - 3;
-      const availMediaH = Math.max(76, mediaBottomY - mediaTopY);
+      // 3c. Ward / Constituency Subtitle ("০৭ নং ওয়ার্ড পাঠামারা হতে")
+      const rawConstituency = (config.constituencyText || '').trim();
+      const subtitleText =
+        rawConstituency ||
+        (wardNoText || areaName
+          ? `${wardNoText ? `${wardNoText} নং ওয়ার্ড ` : ''}${areaName ? `${areaName} ` : ''}হতে`
+          : '');
+      if (subtitleText) {
+        const subPx = Math.round(14.8 * hScale);
+        ctx.font = `800 ${subPx}px ${BENGALI_FONT_STACK}`;
+        ctx.fillText(subtitleText, cMidX, cy, cInnerW);
+        cy += Math.round(subPx * 1.22);
+      }
 
-      if (cs.showCandidatePhoto && cs.showSymbolPhoto) {
-        const leftMediaW = Math.round(cInnerW * 0.50);
-        const rightMediaW = cInnerW - leftMediaW - 6;
-        const rightMediaX = cInnerX + leftMediaW + 6;
+      // 3d. Dashed Horizontal Divider inside Left Column
+      cy += Math.round(3 * baseScale);
+      drawHorizontalRule(ctx, cInnerX, cInnerX + cInnerW, cy, inkColor, true);
+      cy += Math.round(8 * baseScale);
 
-        // Candidate Portrait anchored cleanly at bottom-left (just like YouTube video!)
+      // 3e. Bottom 3-Column Media & Candidate Block
+      const mediaTopY = cy;
+      const mediaBottomY = boxY + boxH - Math.round(7 * baseScale);
+      const availMediaH = Math.max(120, mediaBottomY - mediaTopY);
+
+      const showPhoto = Boolean(cs.showCandidatePhoto);
+      const showSymbol = Boolean(cs.showSymbolPhoto);
+      const colGap = Math.round(6 * baseScale);
+
+      let photoColW = 0;
+      let symColW = 0;
+      if (showPhoto && showSymbol) {
+        photoColW = Math.round(cInnerW * 0.37);
+        symColW = Math.round(cInnerW * 0.265);
+      } else if (showPhoto) {
+        photoColW = Math.round(cInnerW * 0.44);
+      } else if (showSymbol) {
+        symColW = Math.round(cInnerW * 0.34);
+      }
+      const midColW =
+        cInnerW -
+        photoColW -
+        symColW -
+        (showPhoto ? colGap : 0) -
+        (showSymbol ? colGap : 0);
+
+      const photoColX = cInnerX;
+      const midColX = cInnerX + (showPhoto ? photoColW + colGap : 0);
+      const symColX = midColX + midColW + colGap;
+
+      // Sub-column 1: Framed Candidate Portrait + "প্রার্থী" caption underneath
+      if (showPhoto) {
+        const captionPx = Math.round(14 * baseScale);
+        const captionH = Math.round(captionPx * 1.24);
+        const maxFrameH = Math.max(85, availMediaH - captionH - Math.round(2 * baseScale));
+        const frameH = Math.min(maxFrameH, Math.round(maxFrameH * Math.min(1.05, cs.photoScale)));
+        const frameW = Math.min(photoColW, Math.round(photoColW * Math.min(1.0, cs.photoScale)));
+        const frameX = photoColX + Math.round((photoColW - frameW) / 2);
+        const frameY = mediaTopY + Math.max(0, Math.round((maxFrameH - frameH) / 2));
+
         if (candImg) {
-          const phH = Math.min(
-            availMediaH,
-            Math.round(availMediaH * 0.98 * Math.min(1.2, cs.photoScale))
-          );
-          const phW = Math.min(leftMediaW, Math.round(phH * 0.86));
-          const phX = cInnerX + Math.round((leftMediaW - phW) / 2);
-          const phY = mediaBottomY - phH;
-          drawImageCoverTop(ctx, candImg, phX, phY, phW, phH, candMediaSrc);
+          drawImageCoverTop(ctx, candImg, frameX, frameY, frameW, frameH, candMediaSrc);
         }
+        ctx.save();
+        ctx.strokeStyle = inkColor;
+        ctx.lineWidth = 1.6 * baseScale;
+        ctx.strokeRect(frameX, frameY, frameW, frameH);
+        ctx.restore();
 
-        // Symbol Image + Bold Stacked Callout on bottom-right of Campaign Column
-        const callFontPx = Math.round(11.6 * cScale);
-        ctx.font = `900 ${callFontPx}px ${BENGALI_FONT_STACK}`;
-        const callLines = wrapCanvasText(ctx, symCallout, rightMediaW + 2).slice(0, 2);
-        const callLineH = Math.round(callFontPx * 1.2);
-        const callTotalH = callLines.length * callLineH + 2;
-
-        if (symImg) {
-          const maxSymH = Math.max(30, availMediaH - callTotalH - 4);
-          const symH = Math.min(Math.round(74 * baseScale * cs.symbolScale), maxSymH);
-          const symW = Math.min(rightMediaW, Math.round(88 * baseScale * cs.symbolScale));
-          const symX = rightMediaX + Math.round((rightMediaW - symW) / 2);
-          const groupH = symH + 3 + callTotalH;
-          const startSymY =
-            mediaTopY + Math.max(0, Math.round((availMediaH - groupH) * 0.55));
-          drawImageContain(ctx, symImg, symX, startSymY, symW, symH, symMediaSrc);
-
-          ctx.fillStyle = inkColor;
-          ctx.textAlign = 'center';
-          ctx.font = `900 ${callFontPx}px ${BENGALI_FONT_STACK}`;
-          let cly = startSymY + symH + 3;
-          for (const cl of callLines) {
-            ctx.fillText(cl, rightMediaX + rightMediaW / 2, cly);
-            cly += callLineH;
-          }
-        } else {
-          let cly = mediaTopY + Math.max(4, Math.round((availMediaH - callTotalH) / 2));
-          ctx.fillStyle = inkColor;
-          ctx.textAlign = 'center';
-          for (const cl of callLines) {
-            ctx.fillText(cl, rightMediaX + rightMediaW / 2, cly);
-            cly += callLineH;
-          }
-        }
-      } else if (cs.showCandidatePhoto && candImg) {
-        const phH = Math.min(availMediaH, Math.round(availMediaH * 0.96));
-        const phW = Math.min(cInnerW - 12, Math.round(phH * 0.85));
-        drawImageCoverTop(
-          ctx,
-          candImg,
-          cInnerX + Math.round((cInnerW - phW) / 2),
-          mediaBottomY - phH,
-          phW,
-          phH,
-          candMediaSrc
-        );
-      } else if (cs.showSymbolPhoto && symImg) {
-        const symH = Math.min(availMediaH - 28, Math.round(82 * baseScale * cs.symbolScale));
-        const symW = Math.min(cInnerW - 16, Math.round(96 * baseScale * cs.symbolScale));
-        drawImageContain(
-          ctx,
-          symImg,
-          cInnerX + Math.round((cInnerW - symW) / 2),
-          mediaTopY + 4,
-          symW,
-          symH,
-          symMediaSrc
-        );
         ctx.fillStyle = inkColor;
         ctx.textAlign = 'center';
-        ctx.font = `900 ${Math.round(12 * cScale)}px ${BENGALI_FONT_STACK}`;
-        ctx.fillText(symCallout, cMidX, mediaTopY + symH + 7, cInnerW);
+        ctx.font = `900 ${captionPx}px ${BENGALI_FONT_STACK}`;
+        ctx.fillText('প্রার্থী', frameX + frameW / 2, frameY + frameH + Math.round(2 * baseScale), frameW);
+      }
+
+      // Sub-column 2: Solid Black Post Badge + Large Name + Callout + Slogan
+      {
+        const midCenterX = midColX + midColW / 2;
+        let my = mediaTopY;
+
+        // Black Filled Badge Box ("মেম্বার পদপ্রার্থী")
+        const badgeLabel = (config.postTitle || config.candidateBadge || 'পদপ্রার্থী').trim();
+        if (badgeLabel) {
+          const badgePx = Math.round(16.2 * cScale);
+          const badgeH = Math.round(badgePx * 1.72);
+          ctx.fillStyle = inkColor;
+          ctx.fillRect(midColX, my, midColW, badgeH);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.textAlign = 'center';
+          ctx.font = `900 ${badgePx}px ${BENGALI_FONT_STACK}`;
+          ctx.fillText(
+            badgeLabel,
+            midCenterX,
+            my + Math.max(2, Math.round((badgeH - badgePx * 1.1) / 2)),
+            midColW - Math.round(6 * baseScale)
+          );
+          my += badgeH + Math.round(7 * baseScale);
+        }
+
+        ctx.fillStyle = inkColor;
+        ctx.textAlign = 'center';
+
+        // Candidate Name + Suffix ("মাওলানা ইসমাইল কে")
+        const candFullName = `${(config.candidateName || config.name || '').trim()}${
+          config.candidateSuffix ? ` ${config.candidateSuffix.trim()}` : ''
+        }`.trim();
+        if (candFullName) {
+          const namePx = Math.round(21 * cScale);
+          ctx.font = `900 ${namePx}px ${BENGALI_FONT_STACK}`;
+          const nameLines = wrapCanvasText(ctx, candFullName, midColW + 4).slice(0, 3);
+          const nameStep = Math.round(namePx * 1.18 * spacing);
+          for (const nl of nameLines) {
+            ctx.fillText(nl, midCenterX, my, midColW + 4);
+            my += nameStep;
+          }
+          my += Math.round(6 * baseScale);
+        }
+
+        // Bold Callout ("ফুটবল মার্কায় ভোট দিন")
+        const symCallout = (
+          config.symbolCallout || `${config.symbolName || ''} মার্কায় ভোট দিন`
+        ).trim();
+        if (symCallout) {
+          const callPx = Math.round(17.2 * cScale);
+          ctx.font = `900 ${callPx}px ${BENGALI_FONT_STACK}`;
+          const callLines = wrapCanvasText(ctx, symCallout, midColW + 4).slice(0, 2);
+          const callStep = Math.round(callPx * 1.18 * spacing);
+          for (const cl of callLines) {
+            ctx.fillText(cl, midCenterX, my, midColW + 4);
+            my += callStep;
+          }
+          my += Math.round(5 * baseScale);
+        }
+
+        // Compact Centered Slogan below callout
+        if (cs.showSlogan && (config.sloganText || '').trim()) {
+          const remainingH = mediaBottomY - my;
+          if (remainingH >= Math.round(15 * baseScale)) {
+            const slPx = Math.round(12.5 * hScale);
+            ctx.font = `800 ${slPx}px ${BENGALI_FONT_STACK}`;
+            const slStep = Math.round(slPx * 1.22);
+            const maxSloganLines = Math.max(1, Math.min(3, Math.floor(remainingH / slStep)));
+            const slLines = wrapCanvasText(ctx, (config.sloganText || '').trim(), midColW + 4).slice(
+              0,
+              maxSloganLines
+            );
+            for (const sl of slLines) {
+              if (my + slPx > mediaBottomY + 2) break;
+              ctx.fillText(sl, midCenterX, my, midColW + 4);
+              my += slStep;
+            }
+          }
+        }
+      }
+
+      // Sub-column 3: Centered Election Symbol + "মার্কা: ..." Caption
+      if (showSymbol) {
+        const symCenterX = symColX + symColW / 2;
+        const symLblPx = Math.round(14.2 * baseScale);
+        const symLblH = Math.round(symLblPx * 1.3);
+        const symBoxSize = Math.min(
+          symColW,
+          Math.round(112 * baseScale * Math.min(1.18, cs.symbolScale)),
+          Math.max(58, availMediaH - symLblH - Math.round(14 * baseScale))
+        );
+        const totalSymGroupH = symBoxSize + Math.round(8 * baseScale) + symLblH;
+        const symTopY =
+          mediaTopY + Math.max(4, Math.round((availMediaH - totalSymGroupH) * 0.34));
+
+        if (symImg) {
+          drawImageContain(
+            ctx,
+            symImg,
+            symColX + Math.round((symColW - symBoxSize) / 2),
+            symTopY,
+            symBoxSize,
+            symBoxSize,
+            symMediaSrc
+          );
+        }
+
+        const symCaption = (config.symbolName || '').trim()
+          ? `মার্কা: ${config.symbolName.trim()}`
+          : '';
+        if (symCaption) {
+          ctx.fillStyle = inkColor;
+          ctx.textAlign = 'center';
+          ctx.font = `900 ${symLblPx}px ${BENGALI_FONT_STACK}`;
+          ctx.fillText(
+            symCaption,
+            symCenterX,
+            symTopY + symBoxSize + Math.round(7 * baseScale),
+            symColW + 4
+          );
+        }
       }
 
       // =======================================================================
-      // 4. VOTER DETAILS COLUMN (Top: Center/Ward + Solid Rule, Body: Crisp Voter Lines)
+      // 4. RIGHT COLUMN: TOP SOLID BAR + CENTER/AREA/WARD + BOXED SERIAL/NAME + VOTER DETAILS + FOOTER
       // =======================================================================
       const vPadX = Math.round(10 * baseScale);
       const vInnerX = voterColX + vPadX;
       const vInnerW = voterColW - vPadX * 2;
-      let vy = boxY + Math.round(7 * baseScale);
+      let vy = boxY + Math.round(10 * baseScale);
 
-      // Top Center / Area / Ward Header + Full-Column Solid Divider Line
+      // 4a. Top Thick Solid Horizontal Accent Bar (exact match to reference!)
+      ctx.save();
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = 2.6 * baseScale;
+      ctx.beginPath();
+      ctx.moveTo(vInnerX, vy);
+      ctx.lineTo(vInnerX + vInnerW, vy);
+      ctx.stroke();
+      ctx.restore();
+      vy += Math.round(6 * baseScale);
+
+      // 4b. Polling Center + Area (Left) & Ward No (Right)
       if (cs.showPollingCenter || cs.showWardAndArea) {
-        const areaName = voter.villageName || config.voterArea || '';
-        const centerName = config.pollingCenter || '';
-        let topCenterStr = '';
-        if (cs.showPollingCenter && centerName && cs.showWardAndArea) {
-          topCenterStr = `কেন্দ্র: ${centerName}${areaName ? ` (${areaName})` : ''}${
-            config.wardNo ? ` ওয়ার্ড: ${config.wardNo}` : ''
-          }`;
-        } else if (cs.showPollingCenter && centerName) {
-          topCenterStr = `কেন্দ্র: ${centerName}`;
-        } else if (cs.showWardAndArea) {
-          topCenterStr = `এলাকা: ${areaName || '-'}${
-            config.wardNo ? ` ওয়ার্ড: ${config.wardNo}` : ''
-          }`;
+        const hdrPx = Math.round(16 * vScale);
+        ctx.fillStyle = inkColor;
+
+        if (cs.showPollingCenter && (config.pollingCenter || '').trim()) {
+          ctx.font = `900 ${hdrPx}px ${BENGALI_FONT_STACK}`;
+          ctx.textAlign = 'left';
+          const centerText = `ভোট কেন্দ্র: ${config.pollingCenter.trim()}`;
+          const centerLines = wrapCanvasText(ctx, centerText, vInnerW).slice(0, 2);
+          const cStep = Math.round(hdrPx * 1.22);
+          for (const cl of centerLines) {
+            ctx.fillText(cl, vInnerX, vy, vInnerW);
+            vy += cStep;
+          }
+          vy += Math.round(2 * baseScale);
         }
 
-        if (topCenterStr) {
-          const hdrPx = Math.round(12.4 * vScale);
-          ctx.font = `800 ${hdrPx}px ${BENGALI_FONT_STACK}`;
+        if (cs.showWardAndArea) {
+          const areaPx = Math.round(15.6 * vScale);
+          ctx.font = `900 ${areaPx}px ${BENGALI_FONT_STACK}`;
+          const leftAreaText = `এলাকা: ${areaName || '-'}`;
+          const rightWardText = `ওয়ার্ড নং: ${wardNoText || '-'}`;
+          const wardW = ctx.measureText(rightWardText).width;
           ctx.textAlign = 'left';
-          ctx.fillStyle = inkColor;
-          const hdrLines = wrapCanvasText(ctx, topCenterStr, vInnerW).slice(0, 2);
-          const hdrLineH = Math.round(hdrPx * 1.26);
-          for (const hl of hdrLines) {
-            ctx.fillText(hl, vInnerX, vy);
-            vy += hdrLineH;
-          }
-          vy += Math.round(4 * baseScale);
-          // Full-width crisp horizontal solid line across Voter Column (exact match to video!)
-          ctx.save();
-          ctx.strokeStyle = inkColor;
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.moveTo(voterColX, vy);
-          ctx.lineTo(voterColX + voterColW, vy);
-          ctx.stroke();
-          ctx.restore();
-          vy += Math.round(6 * baseScale);
+          ctx.fillText(leftAreaText, vInnerX, vy, Math.max(80, vInnerW - wardW - 10));
+          ctx.textAlign = 'right';
+          ctx.fillText(rightWardText, vInnerX + vInnerW, vy);
+          vy += Math.round(areaPx * 1.28);
         }
+
+        // Dashed Divider between Center/Ward block and Serial/Name box
+        vy += Math.round(2 * baseScale);
+        drawHorizontalRule(ctx, vInnerX, vInnerX + vInnerW, vy, inkColor, true);
+        vy += Math.round(7 * baseScale);
       }
 
-      const voterBottomLimit = boxY + boxH - Math.round(6 * baseScale);
-      const availVoterBodyH = Math.max(80, voterBottomLimit - vy);
+      // Reserve bottom band inside Right Column for Dashed Divider + Centered Footer
+      const footerPx = Math.round(14.5 * baseScale);
+      const footerReserveH = cs.showFooter ? Math.round(33 * baseScale) : Math.round(7 * baseScale);
+      const footerRuleY = boxY + boxH - footerReserveH;
+
+      // 4c. Boxed Serial + Voter Name Highlight Frame ("ক্রমিক: ০০৩ | মোঃ আঃ ওহাব শেখ")
+      const nameBoxH = Math.round(38 * baseScale);
+      ctx.save();
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = 1.8 * baseScale;
+      ctx.strokeRect(vInnerX, vy, vInnerW, nameBoxH);
+      ctx.restore();
+
+      const boxedHeading =
+        fillMode === 'blank'
+          ? cs.showSerial
+            ? 'ক্রমিক: .......... | ........................................'
+            : 'নাম: .........................................................'
+          : cs.showSerial
+          ? `ক্রমিক: ${voter.serialNo || '-'} | ${voter.name || '-'}`
+          : `নাম: ${voter.name || '-'}`;
+
+      const boxedPx = Math.round(19 * vScale);
+      ctx.fillStyle = inkColor;
+      ctx.textAlign = 'left';
+      ctx.font = `900 ${boxedPx}px ${BENGALI_FONT_STACK}`;
+      ctx.fillText(
+        boxedHeading,
+        vInnerX + Math.round(7 * baseScale),
+        vy + Math.max(2, Math.round((nameBoxH - boxedPx * 1.12) / 2)),
+        vInnerW - Math.round(14 * baseScale)
+      );
+      vy += nameBoxH + Math.round(7 * baseScale);
+
+      // 4d. Crisp Voter Details Rows (Large, Tightly Fitted)
+      const voterBottomLimit = footerRuleY - Math.round(5 * baseScale);
+      const availVoterBodyH = Math.max(70, voterBottomLimit - vy);
 
       interface SplitVoterLine {
         text: string;
@@ -990,79 +1123,58 @@ export async function drawThermalSlipToCanvas(
 
       if (fillMode === 'blank') {
         vRows.push(
-          { text: 'ক্রমিক: ............   নাম: ....................................', basePx: 13.5, weight: 800, maxLines: 1 },
-          { text: 'ভোটার নং: ....................................................', basePx: 12.5, weight: 700, maxLines: 1 },
-          { text: 'জন্ম: ........................   লিঙ্গ: ........................', basePx: 12.5, weight: 700, maxLines: 1 },
-          { text: 'পিতা/স্বামী: ...................................................', basePx: 12.5, weight: 700, maxLines: 1 },
-          { text: 'মাতা: .........................................................', basePx: 12.5, weight: 700, maxLines: 1 },
-          { text: 'ঠিকানা: .......................................................', basePx: 12.2, weight: 700, maxLines: 1 }
+          { text: 'ভোটার আইডি: ..................................................', basePx: 16.2, weight: 800, maxLines: 1 },
+          { text: 'পিতা: .....................................................', basePx: 16.2, weight: 800, maxLines: 1 },
+          { text: 'মাতা: ...........................................................', basePx: 16.2, weight: 800, maxLines: 1 },
+          { text: 'জন্ম: ........................ | পেশা: .........................', basePx: 16.0, weight: 800, maxLines: 1 },
+          { text: 'ঠিকানা: .........................................................', basePx: 16.0, weight: 800, maxLines: 1 }
         );
       } else {
-        const serialAndName = cs.showSerial
-          ? `${voter.serialNo || '-'}   নাম: ${voter.name || '-'}`
-          : `নাম: ${voter.name || '-'}`;
-        vRows.push({
-          text: serialAndName,
-          basePx: 14.0,
-          weight: 800,
-          maxLines: 2,
-        });
-
         if (cs.showVoterId) {
           vRows.push({
-            text: `ভোটার নং: ${voter.voterId || '-'}`,
-            basePx: 12.8,
-            weight: 700,
+            text: `ভোটার আইডি: ${voter.voterId || '-'}`,
+            basePx: 16.5,
+            weight: 800,
             maxLines: 1,
           });
         }
-
-        if (cs.showDob) {
-          const dobLine = [
-            `জন্ম: ${voter.dob || '-'}`,
-            voter.gender ? `লিঙ্গ: ${voter.gender}` : '',
-          ]
-            .filter(Boolean)
-            .join('   ');
-          vRows.push({
-            text: dobLine,
-            basePx: 12.6,
-            weight: 700,
-            maxLines: 1,
-          });
-        }
-
         if (cs.showFather) {
           vRows.push({
-            text: `পিতা/স্বামী: ${voter.fatherName || '-'}`,
-            basePx: 12.8,
-            weight: 700,
+            text: `পিতা: ${voter.fatherName || '-'}`,
+            basePx: 16.5,
+            weight: 800,
             maxLines: 2,
           });
         }
-
         if (cs.showMother) {
           vRows.push({
             text: `মাতা: ${voter.motherName || '-'}`,
-            basePx: 12.8,
-            weight: 700,
+            basePx: 16.5,
+            weight: 800,
             maxLines: 2,
           });
         }
-
-        if (cs.showAddress || cs.showProfession) {
-          const addrParts = [
-            cs.showAddress ? `ঠিকানা: ${voter.address || voter.villageName || '-'}` : '',
-            cs.showProfession && voter.profession ? `পেশা: ${voter.profession}` : '',
+        if (cs.showDob || cs.showProfession) {
+          const dobProfParts = [
+            cs.showDob ? `জন্ম: ${voter.dob || '-'}` : '',
+            cs.showProfession ? `পেশা: ${voter.profession || '-'}` : '',
           ].filter(Boolean);
-          if (addrParts.length > 0) {
+          if (dobProfParts.length > 0) {
             vRows.push({
-              text: addrParts.join('  •  '),
-              basePx: 12.3,
-              weight: 700,
-              maxLines: 2,
+              text: dobProfParts.join(' | '),
+              basePx: 16.2,
+              weight: 800,
+              maxLines: 1,
             });
           }
+        }
+        if (cs.showAddress) {
+          vRows.push({
+            text: `ঠিকানা: ${voter.address || voter.villageName || '-'}`,
+            basePx: 16.2,
+            weight: 800,
+            maxLines: 2,
+          });
         }
       }
 
@@ -1075,8 +1187,8 @@ export async function drawThermalSlipToCanvas(
         }> = [];
         let sumH = 0;
         for (const r of vRows) {
-          const fontPx = Math.max(10, Math.round(r.basePx * vScale * mul));
-          const lineH = Math.round(fontPx * 1.26);
+          const fontPx = Math.max(11.5, Math.round(r.basePx * vScale * mul));
+          const lineH = Math.round(fontPx * 1.2);
           ctx.font = `${r.weight} ${fontPx}px ${BENGALI_FONT_STACK}`;
           const lines = wrapCanvasText(ctx, r.text, vInnerW).slice(0, r.maxLines);
           out.push({ lines, fontPx, lineH, weight: r.weight });
@@ -1086,20 +1198,29 @@ export async function drawThermalSlipToCanvas(
       };
 
       let mVoter = measureSplitVoterRows(1);
-      const minGaps = Math.max(0, mVoter.out.length - 1) * 2;
+      const minGaps = Math.max(0, mVoter.out.length - 1) * Math.round(4 * baseScale);
       if (mVoter.sumH + minGaps > availVoterBodyH) {
         const factor = Math.max(
-          0.72,
+          0.76,
           (availVoterBodyH - minGaps) / Math.max(1, mVoter.sumH)
         );
         mVoter = measureSplitVoterRows(factor);
+      } else if (mVoter.sumH + minGaps < availVoterBodyH * 0.86) {
+        const boostFactor = Math.min(
+          1.12,
+          (availVoterBodyH * 0.9 - minGaps) / Math.max(1, mVoter.sumH)
+        );
+        const boosted = measureSplitVoterRows(boostFactor);
+        if (boosted.sumH + minGaps <= availVoterBodyH) {
+          mVoter = boosted;
+        }
       }
 
       const leftoverVoterH = Math.max(0, availVoterBodyH - mVoter.sumH);
       const rowGap =
         mVoter.out.length > 1
           ? Math.min(
-              Math.round(10 * baseScale * spacing),
+              Math.round(14 * baseScale * spacing),
               Math.floor(leftoverVoterH / (mVoter.out.length - 1))
             )
           : 0;
@@ -1111,7 +1232,7 @@ export async function drawThermalSlipToCanvas(
         ctx.font = `${item.weight} ${item.fontPx}px ${BENGALI_FONT_STACK}`;
         for (const ln of item.lines) {
           if (vy + item.fontPx * 0.85 > voterBottomLimit + 3) break;
-          ctx.fillText(ln, vInnerX, vy);
+          ctx.fillText(ln, vInnerX, vy, vInnerW);
           if (fillMode === 'lined') {
             drawLinedGuide(
               ctx,
@@ -1126,17 +1247,17 @@ export async function drawThermalSlipToCanvas(
         vy += rowGap;
       }
 
-      // 5. Outside Bottom Margin Footer Text (just like 'ভোটার স্লিপ এপস: ...' below box in video!)
-      if (cs.showFooter && footerBandH > 0) {
-        const fy = boxY + boxH + Math.max(3, Math.round(3.5 * baseScale));
+      // 4e. Bottom Dashed Horizontal Divider + Centered Footer inside Right Column
+      if (cs.showFooter) {
+        drawHorizontalRule(ctx, vInnerX, vInnerX + vInnerW, footerRuleY, inkColor, true);
         ctx.fillStyle = inkColor;
         ctx.textAlign = 'center';
-        ctx.font = `700 ${Math.round(10.8 * baseScale)}px ${BENGALI_FONT_STACK}`;
+        ctx.font = `900 ${footerPx}px ${BENGALI_FONT_STACK}`;
         ctx.fillText(
-          config.footerCenterText || DEFAULT_SLIP_FOOTER_TEXT,
-          cardWidth / 2,
-          fy,
-          boxW
+          (config.footerCenterText || DEFAULT_SLIP_FOOTER_TEXT).trim(),
+          vInnerX + vInnerW / 2,
+          footerRuleY + Math.round(7 * baseScale),
+          vInnerW
         );
       }
     }
@@ -1347,7 +1468,7 @@ export async function drawThermalSlipToCanvas(
         ctx.font = `700 ${Math.round(11 * vScale)}px ${BENGALI_FONT_STACK}`;
         const blankRows = [
           'নাম: ............................................  ক্রমিক: ............',
-          'পিতা/স্বামী: ....................................  মাতা: ....................',
+          'পিতা: ....................................  মাতা: ....................',
           'ভোটার আইডি: ..................................  জন্ম: ....................',
         ];
         for (const br of blankRows) {
@@ -1373,7 +1494,7 @@ export async function drawThermalSlipToCanvas(
 
         if (cs.showFather || cs.showMother) {
           const parents = [
-            cs.showFather ? `পিতা/স্বামী: ${voter.fatherName || '-'}` : '',
+            cs.showFather ? `পিতা: ${voter.fatherName || '-'}` : '',
             cs.showMother ? `মাতা: ${voter.motherName || '-'}` : '',
           ]
             .filter(Boolean)
@@ -1702,7 +1823,7 @@ export async function drawThermalSlipToCanvas(
       const blankFields = [
         'ভোটারের নাম : ..........................................',
         'ক্রমিক নং : ...................  ওয়ার্ড : ...............',
-        'পিতা/স্বামী : .............................................',
+        'পিতা : .............................................',
         'মাতার নাম : .............................................',
         'ভোটার আইডি : ..........................................',
       ];
@@ -1746,7 +1867,7 @@ export async function drawThermalSlipToCanvas(
       }
 
       if (cs.showFather) {
-        drawWrappedVoterField(`পিতা/স্বামী: ${voter.fatherName || '-'}`);
+        drawWrappedVoterField(`পিতা: ${voter.fatherName || '-'}`);
       }
 
       if (cs.showMother) {

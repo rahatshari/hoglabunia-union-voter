@@ -168,8 +168,8 @@ test('Official Hoglabunia Union 10 villages resolve exact Ward 01..09 and auto-p
     const voter = prepareVoter({ serialNo: '০০১', name: 'টেস্ট ভোটার', voterId: vid }, village);
     assert.equal(voter.wardNo, ward);
 
-    // Selecting candidate template (originally wardNo: '০৭') auto-updates to voter's village ward!
-    const synced = applyVoterWardToCandidate(DEFAULT_CANDIDATES[2], voter);
+    // Selecting default candidate template (originally wardNo: '০৭') auto-updates to voter's village ward!
+    const synced = applyVoterWardToCandidate(DEFAULT_CANDIDATES[0], voter);
     assert.equal(synced.wardNo, ward);
     assert.equal(synced.voterArea, village);
     assert.ok(synced.constituencyText?.includes(`${ward} নং ওয়ার্ড`));

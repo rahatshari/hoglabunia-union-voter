@@ -589,7 +589,7 @@ export const VoterDetailSheet: React.FC<VoterDetailSheetProps> = ({
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-700">পিতা/স্বামীঃ </span>
+                      <span className="text-slate-700">পিতাঃ </span>
                       <span className="font-bold">{voter.fatherName || '-'}</span>
                     </div>
                     <div>

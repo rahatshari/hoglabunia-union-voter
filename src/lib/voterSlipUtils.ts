@@ -141,10 +141,12 @@ export const ELECTION_SYMBOLS_GALLERY: ElectionSymbolPreset[] = [
     name: 'বই',
     callout: 'বই মার্কায় ভোট দিন',
     imageUrl: svgSymbolDataUri(`
-      <g fill="none" stroke="#111" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M60 32 C46 24 26 24 16 30 L16 88 C26 82 46 82 60 90 C74 82 94 82 104 88 L104 30 C94 24 74 24 60 32 Z" fill="#fff"/>
-        <path d="M60 32 L60 90"/>
-        <path d="M26 44 L48 46 M26 58 L48 60 M72 46 L94 44 M72 60 L94 58" stroke-width="3"/>
+      <g fill="none" stroke="#111" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 34 L12 94 C26 87 46 87 60 96 C74 87 94 87 108 94 L108 34" stroke-width="4.2"/>
+        <path d="M60 28 C46 19 26 19 16 26 L16 86 C26 79 46 79 60 88 C74 79 94 79 104 86 L104 26 C94 19 74 19 60 28 Z" fill="#fff"/>
+        <path d="M60 28 L60 88" stroke-width="4.4"/>
+        <path d="M26 40 C34 38 42 39 50 42 M26 52 C34 50 42 51 50 54 M26 64 C34 62 42 63 50 66" stroke-width="3.2"/>
+        <path d="M94 40 C86 38 78 39 70 42 M94 52 C86 50 78 51 70 54 M94 64 C86 62 78 63 70 66" stroke-width="3.2"/>
       </g>
     `),
   },
@@ -209,10 +211,41 @@ export const SLIP_DESIGN_STYLES: SlipDesignStyleMeta[] = [
 
 export const DEFAULT_SLIP_FOOTER_TEXT = 'ভোটকেন্দ্র আসার সময় স্লিপটি সঙ্গে আনবেন।';
 
+const BOOK_SYMBOL_URL =
+  ELECTION_SYMBOLS_GALLERY.find((s) => s.id === 'book')?.imageUrl || './symbol-default.png';
+
 export const DEFAULT_CANDIDATES: CandidateProfile[] = [
   {
+    id: 'cand_ismail_book_default',
+    templateTitle: '১. মাওঃ ইসমাইল হোসেন (বই মার্কা - ডিফল্ট স্লিপ)',
+    designStyle: 'classic_voter_card',
+    voterInfoMode: 'auto',
+    name: 'মাওঃ ইসমাইল হোসেন',
+    candidateName: 'মাওঃ ইসমাইল হোসেন',
+    candidateSuffix: 'কে',
+    postTitle: 'মেম্বার পদপ্রার্থী',
+    candidateBadge: 'মেম্বার পদপ্রার্থী',
+    religiousHeader: 'বিসমিল্লাহির রাহমানির রাহিম',
+    cardBadgeText: '',
+    electionTitle: 'আসন্ন ১০নং হোগলাবুনিয়া ইউনিয়ন পরিষদ নির্বাচনে',
+    constituencyText: '০৭ নং ওয়ার্ড পাঠামারা হতে',
+    electionSubtitle: 'আপনাদের দোয়া ও সমর্থন প্রত্যাশী',
+    candidatePhotoUrl: './candidate-ismail-book.jpg',
+    symbolName: 'বই',
+    symbolPhotoUrl: BOOK_SYMBOL_URL,
+    symbolCallout: 'বই মার্কায় ভোট দিন',
+    sloganText: 'স্বচ্ছতা, সেবা, জবাবদিহিতা ও মাদকমুক্ত ওয়ার্ড গড়ার প্রত্যয়ে',
+    pollingCenter: 'পাঠামারা দারুল কোরআন সিনিয়র মাদ্রাসা',
+    voterArea: 'পাঠামারা',
+    wardNo: '০৭',
+    footerLeftText: 'প্রচারে: ০৭ নং ওয়ার্ডের সর্বস্তরের জনগণ।',
+    footerCenterText: DEFAULT_SLIP_FOOTER_TEXT,
+    footerRightText: 'ওয়ার্ড নং: ০৭',
+    isCustom: false,
+  },
+  {
     id: 'cand_ataur_horse_card',
-    templateTitle: '১. চেয়ারম্যান ভোটার কার্ড (ঘোড়া মার্কা - ক্লাসিক)',
+    templateTitle: '২. চেয়ারম্যান ভোটার কার্ড (ঘোড়া মার্কা - ক্লাসিক)',
     designStyle: 'classic_voter_card',
     voterInfoMode: 'auto',
     name: 'আলহাজ্ব শেখ মোঃ আতাউর রহমান',
@@ -382,10 +415,9 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
 
 export const DEFAULT_SLIP_CONFIG = DEFAULT_CANDIDATES[0];
 
-const CANDIDATES_STORAGE_KEY = 'union_candidates_list_v5';
-const ACTIVE_CANDIDATE_ID_KEY = 'union_active_candidate_id_v5';
-const LEGACY_CANDIDATES_STORAGE_KEY = 'union_candidates_list_v4';
-const LEGACY_ACTIVE_CANDIDATE_ID_KEY = 'union_active_candidate_id_v4';
+const CANDIDATES_STORAGE_KEY = 'union_candidates_list_v6';
+const ACTIVE_CANDIDATE_ID_KEY = 'union_active_candidate_id_v6';
+const LEGACY_CANDIDATES_STORAGE_KEY = 'union_candidates_list_v5';
 const SLIP_QUEUE_STORAGE_KEY = 'union_multi_voter_slip_queue_v1';
 
 // Helper for safe localStorage in both browser and Node unit tests
@@ -437,18 +469,18 @@ export function getAllCandidates(): CandidateProfile[] {
       }
     }
 
-    // Migrate from v4 seamlessly while applying updated footer & removing 'ভোটার স্লিপ' top labels
+    // Migrate user's custom templates from v5 while setting new মাওঃ ইসমাইল হোসেন (বই মার্কা) as active default
     const legacyRaw = safeGetItem(LEGACY_CANDIDATES_STORAGE_KEY);
     if (legacyRaw) {
       const legacyParsed = JSON.parse(legacyRaw);
       if (Array.isArray(legacyParsed) && legacyParsed.length > 0) {
-        const migrated = legacyParsed.map(normalizeCandidateDefaults);
-        const legacyActive = safeGetItem(LEGACY_ACTIVE_CANDIDATE_ID_KEY);
-        safeSetItem(CANDIDATES_STORAGE_KEY, JSON.stringify(migrated));
-        if (legacyActive) {
-          safeSetItem(ACTIVE_CANDIDATE_ID_KEY, legacyActive);
-        }
-        return migrated;
+        const customFromLegacy = legacyParsed
+          .filter((c: CandidateProfile) => c && c.isCustom)
+          .map(normalizeCandidateDefaults);
+        const merged = [...DEFAULT_CANDIDATES, ...customFromLegacy];
+        safeSetItem(CANDIDATES_STORAGE_KEY, JSON.stringify(merged));
+        safeSetItem(ACTIVE_CANDIDATE_ID_KEY, DEFAULT_CANDIDATES[0].id);
+        return merged;
       }
     }
   } catch (e) {
@@ -816,7 +848,7 @@ function renderVoterDetailsBlockHTML(
     return `
       <div class="vc-voter-blank">
         <div class="vc-blank-row"><span>ভোটারের নাম :</span><span class="vc-dotted-line"></span>${showSerial ? '<span>ক্রমিক নং :</span><span class="vc-dotted-short"></span>' : ''}</div>
-        ${showFather ? '<div class="vc-blank-row"><span>পিতা / স্বামীর নাম :</span><span class="vc-dotted-line"></span></div>' : ''}
+        ${showFather ? '<div class="vc-blank-row"><span>পিতা :</span><span class="vc-dotted-line"></span></div>' : ''}
         ${showMother || showDob ? `<div class="vc-blank-row">${showMother ? '<span>মাতার নাম :</span><span class="vc-dotted-line"></span>' : ''}${showDob ? '<span>জন্ম তারিখ :</span><span class="vc-dotted-short"></span>' : ''}</div>` : ''}
         ${showVoterId || showWardAndArea ? `<div class="vc-blank-row">${showVoterId ? '<span>ভোটার আইডি নং :</span><span class="vc-dotted-line"></span>' : ''}${showWardAndArea ? `<span>ওয়ার্ড নং :</span><span class="vc-dotted-short">${config.wardNo || ''}</span>` : ''}</div>` : ''}
         ${showPollingCenter ? `<div class="vc-blank-row"><span>ভোট কেন্দ্র :</span><span class="vc-dotted-line">${config.pollingCenter || ''}</span></div>` : ''}
@@ -844,7 +876,7 @@ function renderVoterDetailsBlockHTML(
       ${
         showFather
           ? `<div class="${lineClass}">
-              <span class="vc-lbl">পিতা/স্বামীর নাম:</span>
+              <span class="vc-lbl">পিতা:</span>
               <span class="vc-val">${father}</span>
             </div>`
           : ''
@@ -1126,7 +1158,7 @@ export function renderSlipCardByStyleHTML(
               <td class="tg-val tg-bold">${fillMode === 'blank' ? '' : voter.serialNo || '-'}</td>
             </tr>
             <tr>
-              <td class="tg-lbl">পিতা/স্বামী</td>
+              <td class="tg-lbl">পিতা</td>
               <td class="tg-val">${fillMode === 'blank' ? '' : voter.fatherName || '-'}</td>
               <td class="tg-lbl">ওয়ার্ড নং</td>
               <td class="tg-val">${config.wardNo || '-'}</td>
@@ -1256,7 +1288,7 @@ export async function printVoterSlips(
               <span class="th-name">${voter.name || '-'}</span>
             </div>
             <div><b>ভোটার আইডি:</b> <span class="th-mono">${voter.voterId || '-'}</span></div>
-            <div><b>পিতা/স্বামী:</b> ${voter.fatherName || '-'}</div>
+            <div><b>পিতা:</b> ${voter.fatherName || '-'}</div>
             <div><b>মাতা:</b> ${voter.motherName || '-'}</div>
             <div><b>পেশা:</b> ${voter.profession || '-'} | <b>জন্ম:</b> ${voter.dob || '-'}</div>
             <div class="th-address"><b>ঠিকানা:</b> ${voter.address || voter.villageName || '-'}</div>

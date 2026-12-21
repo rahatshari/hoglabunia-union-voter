@@ -919,8 +919,8 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
     const maxComfortW =
       thermalMetrics.orientation === 'landscape'
         ? customSettings.paperWidthMm === 80
-          ? 600
-          : 540
+          ? 700
+          : 640
         : customSettings.paperWidthMm === 80
         ? 410
         : 320;
@@ -2426,7 +2426,7 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
                               : 'bg-slate-50 text-slate-800 border-slate-200'
                           }`}
                         >
-                          🎬 ভিডিও ২-কলাম বক্স স্লিপ
+                          🪪 ২-কলাম ল্যান্ডস্কেপ স্লিপ (৫৮×১০৮মিমি)
                         </button>
                         <button
                           type="button"

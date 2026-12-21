@@ -108,25 +108,29 @@ test('searchVotersForSlipQueue finds voters by serial, name, or father name', ()
   assert.ok(byFather.length >= 3);
 });
 
-test('Voter Card Studio provides 6 ready-made templates including Mirsharai Upazila Horse Card and supports custom creation', () => {
+test('Voter Card Studio provides ready-made templates with মাওঃ ইসমাইল হোসেন (বই মার্কা) as default and supports custom creation', () => {
   const defaults = resetDefaultCandidates();
-  assert.strictEqual(defaults.length, 6);
+  assert.strictEqual(defaults.length, 7);
   assert.strictEqual(SLIP_DESIGN_STYLES.length, 6);
   assert.ok(ELECTION_SYMBOLS_GALLERY.length >= 10);
 
-  const horseCard = defaults[0];
-  assert.ok((horseCard.candidateName || '').includes('আতাউর রহমান'));
-  assert.ok((horseCard.symbolName || '').includes('ঘোড়া'));
-  assert.strictEqual(horseCard.designStyle, 'classic_voter_card');
+  const defaultSlip = defaults[0];
+  assert.ok((defaultSlip.candidateName || '').includes('ইসমাইল হোসেন'));
+  assert.strictEqual(defaultSlip.symbolName, 'বই');
+  assert.strictEqual(defaultSlip.candidatePhotoUrl, './candidate-ismail-book.jpg');
+  assert.strictEqual(defaultSlip.designStyle, 'classic_voter_card');
+
+  const horseCard = defaults.find((c) => c.id === 'cand_ataur_horse_card');
+  assert.ok(horseCard && (horseCard.candidateName || '').includes('আতাউর রহমান'));
 
   for (const cand of defaults) {
     assert.strictEqual(cand.footerCenterText, DEFAULT_SLIP_FOOTER_TEXT);
     assert.notStrictEqual(cand.cardBadgeText, 'ভোটার স্লিপ');
   }
 
-  const created = createNewCandidateTemplate(horseCard);
+  const created = createNewCandidateTemplate(defaultSlip);
   assert.ok(created.id.startsWith('custom_slip_'));
-  assert.ok(getAllCandidates().length >= 6);
+  assert.ok(getAllCandidates().length >= 7);
 });
 
 test('renderSlipCardByStyleHTML renders all 6 design styles with required footer text and no forced slip top badge', () => {
@@ -208,7 +212,7 @@ test('Slip customSettings supports Portrait/Landscape orientation, border styles
   };
 
   const htmlHidden = renderSlipCardByStyleHTML(voter, customizedCand, 'bw');
-  assert.ok(!htmlHidden.includes('পিতা/স্বামীর নাম:'));
+  assert.ok(!htmlHidden.includes('পিতা:'));
   assert.ok(!htmlHidden.includes('ভোটার আইডি:'));
 
   const cssLandscape = getSlipCardStylesheet(customizedCand, 'single', false);
