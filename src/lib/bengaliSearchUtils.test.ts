@@ -127,6 +127,24 @@ test('Bengali fuzzy search handles titles (মোঃ/মোহাম্মদ, �
     settings
   );
   assert.equal(resNone.length, 0);
+
+  // 8. Distinct Bengali names must NOT cross-match as false positives
+  assert.equal(scoreBengaliFuzzyMatch('মোঃ জাহাঙ্গীর হোসেন', 'হাসান'), 0);
+  assert.equal(scoreBengaliFuzzyMatch('হাসিনা বেগম', 'হাসান'), 0);
+  assert.equal(scoreBengaliFuzzyMatch('মোঃ মজিবর রহমান', 'রহিম'), 0);
+  assert.equal(scoreBengaliFuzzyMatch('সেলিম মোল্লা', 'সালমা'), 0);
+  assert.equal(scoreBengaliFuzzyMatch('মোঃ সালাম সেখ', 'সালমা'), 0);
+  assert.equal(scoreBengaliFuzzyMatch('সলেমান গাজী', 'সালমা'), 0);
+  assert.equal(scoreBengaliFuzzyMatch('জামাল ফকির', 'কামাল'), 0);
+  assert.equal(scoreBengaliFuzzyMatch('কমলা বেগম', 'কামাল'), 0);
+  assert.equal(scoreBengaliFuzzyMatch('মোঃ শফিকুল ইসলাম', 'রফিক'), 0);
+  assert.equal(scoreBengaliFuzzyMatch('কারিমা আক্তার', 'করিম'), 0);
+
+  // True homophone/orthographic variants still match accurately
+  assert.ok(scoreBengaliFuzzyMatch('মোঃ হাছান শেখ', 'হাসান') >= 85);
+  assert.ok(scoreBengaliFuzzyMatch('মোসাঃ ছালমা বেগম', 'সালমা') >= 85);
+  assert.ok(scoreBengaliFuzzyMatch('মারুফ হোসাইন', 'হোসেন') >= 70);
+  assert.ok(scoreBengaliFuzzyMatch('মোসাঃ ফাতিমা খাতুন', 'ফাতেমা') >= 70);
 });
 
 test('Official Hoglabunia Union 10 villages resolve exact Ward 01..09 and auto-populate candidate wardNo', () => {

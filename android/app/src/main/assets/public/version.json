@@ -1,7 +1,7 @@
 {
-  "versionCode": 101,
-  "versionName": "1.0.1",
+  "versionCode": 110,
+  "versionName": "1.0.10",
   "repo": "rahatshari/hoglabunia-union-voter",
-  "apkUrl": "https://github.com/rahatshari/hoglabunia-union-voter/releases/latest/download/Hoglabunia-Voter-App.apk",
-  "releaseNotes": "ভার্সন v1.0.1 — Material Design 3 নতুন ইউআই, স্মার্ট অমনি ও ভয়েস সার্চ, পরিবার বৃক্ষ, QR কোড এবং ক্যাম্পেইন ট্র্যাকার যুক্ত।"
+  "apkUrl": "https://github.com/rahatshari/hoglabunia-union-voter/releases/download/v1.0.10/Hoglabunia-Voter-App-v1.0.10.apk",
+  "releaseNotes": "ভার্সন v1.0.10 — ক্লিন ভোটার স্লিপ প্রিভিউ (আলাদা থার্মাল প্রিন্ট ও সাধারণ প্রিন্ট সেটিংস + ভোটার তথ্য এডিট), সংরক্ষিত অপশনে সংখ্যা ছাড়া ক্লিন ভিউ, ভোটার কার্ডের নতুন ৪-কলাম অ্যাকশন বার এবং দ্রুত লগইন যুক্ত।"
 }

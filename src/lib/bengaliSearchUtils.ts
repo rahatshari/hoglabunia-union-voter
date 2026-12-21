@@ -91,9 +91,10 @@ export function toBengaliPhoneticWord(rawToken: string): string {
   w = w.replace(/([ক-হড়ঢ়য়])্\1/g, '$1');
   w = w.replace(/চ্ছ|চ্চ/g, 'স');
 
-  // Unify homophonous consonants
+  // Unify homophonous consonants (including medial/final চ↔ছ/স as in হোচেন↔হোসেন, আচিয়া↔আছিয়া)
   w = w
     .replace(/[শষসছ]/g, 'স')
+    .replace(/(.+)চ/g, '$1স')
     .replace(/[জয]/g, 'জ')
     .replace(/ণ/g, 'ন')
     .replace(/[ঙঞ]/g, 'ং')
@@ -150,11 +151,25 @@ export function toBengaliWordSkeleton(phoneticWord: string): string {
     s = s.slice(1);
   }
 
-  // Strip vowel signs (matras), hasanta, and non-initial glides (য়, ই, উ, এ, আ)
-  s = s.replace(/[ািীুূৃেৈোৌ্অআইঈউঊএঐওঔয়]/g, '');
+  // Preserve open vowel 'া' on the first consonant syllable (so হাসান ≠ হোসেন, কামাল ≠ কমলা, করিম ≠ কারিমা)
+  // and word-final '-া' (so সালমা ≠ সালাম/সেলিম, রহিম ≠ রহিমা, আমেনা/আমিনা ≠ আমিন).
+  const keepFirstAa = !prefix && s.length > 2 && s[1] === 'া';
+  const keepTrailingAa = s.length >= 2 && s[s.length - 1] === 'া';
+
+  let core = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (i === 1 && keepFirstAa && ch === 'া') {
+      core += 'া';
+    } else if (i === s.length - 1 && keepTrailingAa && ch === 'া') {
+      core += 'া';
+    } else if (!/[ািীুূৃেৈোৌ্অআইঈউঊএঐওঔয়]/.test(ch)) {
+      core += ch;
+    }
+  }
 
   // Collapse consecutive identical consonants
-  const combined = (prefix + s).replace(/(.)\1+/g, '$1');
+  const combined = (prefix + core).replace(/(.)\1+/g, '$1');
   return combined;
 }
 
@@ -208,7 +223,7 @@ export function isWithinOneEdit(a: string, b: string): boolean {
  * - 100: Exact normalized substring match
  * -  85: Phonetic substring or all-token phonetic match (e.g. কাউসার ↔ কাওসার ↔ কাউছার, শেখ ↔ সেখ, আঃ ↔ আব্দুল)
  * -  70: Consonant skeleton token match (e.g. মজিবর ↔ মুজিবুর, হোসেন ↔ হোসাইন, রোকসানা ↔ রেক্সনা)
- * -  55: 1-character typo tolerance on phonetic words of length >= 4
+ * -  55: 1-character typo tolerance on phonetic words of length >= 5 sharing the same initial letter
  * -   0: No match
  */
 export function scoreBengaliFuzzyMatch(
@@ -265,7 +280,7 @@ export function scoreBengaliFuzzyMatch(
   for (const qw of qPhonWords) {
     let bestForWord = 0;
 
-    // 1) Phonetic word prefix / substring match
+    // 1) Phonetic word exact / prefix / substring match
     for (const fw of fPhonWords) {
       if (fw === qw || fw.startsWith(qw) || (qw.length >= 3 && fw.includes(qw))) {
         bestForWord = 85;
@@ -273,12 +288,12 @@ export function scoreBengaliFuzzyMatch(
       }
     }
 
-    // 2) Consonant skeleton match (vowel-shift tolerance)
+    // 2) Exact consonant-skeleton token match (vowel-shift tolerance without extra consonants)
     if (bestForWord === 0) {
       const qSkel = toBengaliWordSkeleton(qw);
       if (qSkel.length >= 3) {
         for (const fs of fSkelWords) {
-          if (fs === qSkel || (qSkel.length >= 4 && fs.includes(qSkel)) || (qSkel.length >= 3 && fs.startsWith(qSkel) && fs.length - qSkel.length <= 1)) {
+          if (fs === qSkel) {
             bestForWord = 70;
             break;
           }
@@ -286,17 +301,23 @@ export function scoreBengaliFuzzyMatch(
       }
     }
 
-    // 3) Bounded 1-edit typo tolerance on phonetic words (length >= 4 to prevent false positives)
+    // 3) Bounded 1-edit tolerance (same initial char & trailing -া parity;
+    //    either same consonant sequence with 1 vowel shift like সাত্তার↔ছত্তার, or >=4 consonants for a 1-char consonant typo)
     if (bestForWord === 0 && qw.length >= 4) {
+      const qCons = qw.replace(/[ািীুূৃেৈোৌ]/g, '');
+      const qEndsAa = qw.endsWith('া');
       for (const fw of fPhonWords) {
-        if (fw.length >= 3 && isWithinOneEdit(fw, qw)) {
-          bestForWord = 55;
-          break;
-        }
-        // Prefix 1-edit match when user is typing a longer word prefix
-        if (fw.length > qw.length && isWithinOneEdit(fw.slice(0, qw.length), qw)) {
-          bestForWord = 52;
-          break;
+        if (
+          fw.length >= 3 &&
+          fw[0] === qw[0] &&
+          fw.endsWith('া') === qEndsAa &&
+          isWithinOneEdit(fw, qw)
+        ) {
+          const fCons = fw.replace(/[ািীুূৃেৈোৌ]/g, '');
+          if (fCons === qCons || qCons.length >= 4) {
+            bestForWord = 55;
+            break;
+          }
         }
       }
     }
