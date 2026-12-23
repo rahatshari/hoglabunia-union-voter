@@ -98,14 +98,37 @@ export const OFFICIAL_POLLING_CENTERS_SET = new Set<string>([
   'মীরসরাই সরকারি মডেল উচ্চ বিদ্যালয়',
 ]);
 
+const dynamicVillageWardMap: Record<string, string> = {};
+const dynamicVillageCenterMap: Record<string, string> = {};
+
 function compactVillageKey(villageName: string | undefined | null): string {
   if (!villageName) return '';
   return normalizeBengaliText(villageName).replace(/[\s,.\-_]+/g, '');
 }
 
+export function registerDynamicVillageMeta(
+  villageName?: string | null,
+  wardNo?: string | null,
+  pollingCenter?: string | null
+): void {
+  const key = compactVillageKey(villageName);
+  if (!key) return;
+  if (wardNo && wardNo.trim()) {
+    const trimmed = wardNo.trim();
+    const digits = convertToEnglishNumbers(trimmed).replace(/\D/g, '');
+    dynamicVillageWardMap[key] =
+      digits.length === 1 ? convertToBengaliNumbers(`0${digits}`) : trimmed;
+  }
+  if (pollingCenter && pollingCenter.trim()) {
+    const cleanCenter = pollingCenter.trim();
+    dynamicVillageCenterMap[key] = cleanCenter;
+    OFFICIAL_POLLING_CENTERS_SET.add(cleanCenter);
+  }
+}
+
 /**
  * Resolves the official Bengali 2-digit Ward Number (e.g. '০১' .. '০৯')
- * from explicit voter wardNo, EC 6-digit voter area code prefix, or village name.
+ * from explicit voter wardNo, dynamic cloud village metadata, EC 6-digit voter area code prefix, or village name.
  */
 export function resolveVillageWardNo(
   villageName?: string | null,
@@ -119,6 +142,11 @@ export function resolveVillageWardNo(
     return trimmed;
   }
 
+  const key = compactVillageKey(villageName);
+  if (key && dynamicVillageWardMap[key]) {
+    return dynamicVillageWardMap[key];
+  }
+
   if (voterId) {
     const engId = convertToEnglishNumbers(voterId).replace(/\D/g, '');
     if (engId.length >= 6) {
@@ -127,7 +155,6 @@ export function resolveVillageWardNo(
     }
   }
 
-  const key = compactVillageKey(villageName);
   if (key && COMPACT_VILLAGE_TO_WARD[key]) {
     return COMPACT_VILLAGE_TO_WARD[key];
   }
@@ -140,6 +167,9 @@ export function resolveVillagePollingCenter(
   voterId?: string | null
 ): string {
   const key = compactVillageKey(villageName);
+  if (key && dynamicVillageCenterMap[key]) {
+    return dynamicVillageCenterMap[key];
+  }
   if (key && COMPACT_VILLAGE_TO_POLLING_CENTER[key]) {
     return COMPACT_VILLAGE_TO_POLLING_CENTER[key];
   }

@@ -54,6 +54,7 @@ import {
 } from '../lib/cloudStore';
 import { AdminHistoryTab } from './AdminHistoryTab';
 import { AdminControlsTab } from './AdminControlsTab';
+import { AdminVillagesTab } from './AdminVillagesTab';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 
 interface AdminPanelModalProps {
@@ -61,15 +62,19 @@ interface AdminPanelModalProps {
   onClose: () => void;
   currentUserEmail: string;
   villageNames?: string[];
+  bundledVillageNames?: string[];
+  onVillagesChanged?: () => void;
 }
 
-type AdminTabId = 'users' | 'history' | 'add_user' | 'admins' | 'controls';
+type AdminTabId = 'users' | 'history' | 'add_user' | 'villages' | 'admins' | 'controls';
 
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   isOpen,
   onClose,
   currentUserEmail,
   villageNames = [],
+  bundledVillageNames = [],
+  onVillagesChanged,
 }) => {
   useLockBodyScroll(isOpen);
   const [data, setData] = useState<AdminPanelData | null>(null);
@@ -820,6 +825,21 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           >
             <span>➕</span>
             <span>নতুন জিমেইল</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'villages'}
+            onClick={() => setActiveTab('villages')}
+            className={`px-3 py-2.5 text-xs font-bold border-b-2 transition whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'villages'
+                ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50 rounded-t-xl'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <span>🏡</span>
+            <span>গ্রাম ম্যানেজ (JSON)</span>
           </button>
 
           <button
@@ -1891,6 +1911,18 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* TAB: VILLAGES JSON ADD / REPLACE */}
+          {activeTab === 'villages' && !error && (
+            <AdminVillagesTab
+              currentUserEmail={currentUserEmail}
+              allVillageNames={villageNames}
+              bundledVillageNames={bundledVillageNames}
+              onVillagesChanged={() => onVillagesChanged && onVillagesChanged()}
+              onShowNotice={showNotification}
+              onOpenControlsTab={() => setActiveTab('controls')}
+            />
           )}
 
           {/* TAB 5: GLOBAL APP CONTROLS & FIREBASE SYNC */}

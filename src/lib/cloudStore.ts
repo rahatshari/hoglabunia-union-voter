@@ -66,6 +66,10 @@ export const SECURE_RTDB_RULES_JSON = JSON.stringify(
         '.read': 'auth != null && auth.token.email != null',
         '.write': 'auth != null && auth.token.email != null',
       },
+      cloud_villages: {
+        '.read': 'auth != null && auth.token.email != null',
+        '.write': RTDB_IS_ADMIN_EXPR,
+      },
       users: {
         '.read': RTDB_IS_ADMIN_EXPR,
         $emailKey: {

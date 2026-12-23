@@ -56,6 +56,12 @@ import {
 import { isEmailAdmin } from './lib/adminUtils';
 import { hasValidVillagesData } from './lib/offlineVoterCache';
 import {
+  loadCachedCloudVillages,
+  mergeBundledAndCloudVillages,
+  subscribeCloudVillagesMeta,
+  syncCloudVillagesWithCache,
+} from './lib/cloudVillageStore';
+import {
   applyThemeToDocument,
   loadThemePreferences,
   saveThemePreferences,
@@ -107,6 +113,8 @@ export const App: React.FC = () => {
   const [isCheckingConnection, setIsCheckingConnection] = useState<boolean>(false);
 
   const [villagesData, setVillagesData] = useState<Record<string, Voter[]>>({});
+  const bundledVillagesRef = useRef<Record<string, Voter[]>>({});
+  const [bundledVillageNames, setBundledVillageNames] = useState<string[]>([]);
   const [activeScreen, setActiveScreen] = useState<AppScreenType>('home');
   const [activeVillageKey, setActiveVillageKey] = useState<string>('');
   const [searchTitle, setSearchTitle] = useState<string>('');
@@ -447,10 +455,27 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const applyCloudMerge = useCallback(async (syncRemote: boolean) => {
+    const base = bundledVillagesRef.current;
+    if (Object.keys(base).length === 0) return base;
+    const cached = await loadCachedCloudVillages();
+    const mergedCached = mergeBundledAndCloudVillages(base, cached);
+    setVillagesData(mergedCached);
+    if (syncRemote && navigator.onLine) {
+      const synced = await syncCloudVillagesWithCache(5000);
+      const mergedSynced = mergeBundledAndCloudVillages(base, synced);
+      setVillagesData(mergedSynced);
+      return mergedSynced;
+    }
+    return mergedCached;
+  }, []);
+
   const loadVillages = useCallback(async () => {
     const isAndroidLocalAssets =
       typeof window !== 'undefined' &&
       window.location.hostname === 'appassets.androidplatform.net';
+
+    let baseBundled: Record<string, Voter[]> | null = null;
 
     if (!isAndroidLocalAssets && navigator.onLine) {
       try {
@@ -464,8 +489,7 @@ export const App: React.FC = () => {
               prepared[village] = (voters as Voter[]).map((v) => prepareVoter(v, village));
             }
             if (hasValidVillagesData(prepared)) {
-              setVillagesData(prepared);
-              return prepared;
+              baseBundled = prepared;
             }
           }
         }
@@ -474,105 +498,145 @@ export const App: React.FC = () => {
       }
     }
 
-    const fallbackData: Record<string, Voter[]> = {};
-    let villageFolders = [
-      'guabaria',
-      'kalikabari',
-      'godara',
-      'borobadura',
-      'hoglabunia',
-      'charhoglabunia',
-      'cotobadura',
-      'pathamara',
-      'badnibhanga',
-      'sankibhanga',
-    ];
+    if (!baseBundled) {
+      const fallbackData: Record<string, Voter[]> = {};
+      let villageFolders = [
+        'guabaria',
+        'kalikabari',
+        'godara',
+        'borobadura',
+        'hoglabunia',
+        'charhoglabunia',
+        'cotobadura',
+        'pathamara',
+        'badnibhanga',
+        'sankibhanga',
+      ];
 
-    try {
-      const vfRes = await fetch(getStaticUrl('villages/villages.json'));
-      const ct = vfRes.headers.get('content-type') || '';
-      if (vfRes.ok && ct.includes('application/json')) {
-        const folders = await vfRes.json();
-        if (Array.isArray(folders) && folders.length > 0) {
-          villageFolders = folders;
-        }
-      }
-    } catch {}
-
-    const defaultVillageNames: Record<string, string> = {
-      guabaria: 'গুয়াবাড়িয়া',
-      kalikabari: 'কালিকা বাড়ি',
-      godara: 'গোদাড়া',
-      borobadura: 'বড় বাদুরা',
-      hoglabunia: 'হোগলাবুনিয়া',
-      charhoglabunia: 'চর হোগলাবুনিয়া',
-      cotobadura: 'ছোট বাদুরা',
-      pathamara: 'পাঠামারা',
-      badnibhanga: 'বদনীভাঙ্গা',
-      sankibhanga: 'সানকিভাঙ্গা',
-    };
-
-    for (const folder of villageFolders) {
       try {
-        let vName = defaultVillageNames[folder] || folder;
-        let vWardNo = '';
-
-        try {
-          const infoRes = await fetch(getStaticUrl(`villages/${folder}/info.json`));
-          const infoCt = infoRes.headers.get('content-type') || '';
-          if (infoRes.ok && infoCt.includes('application/json')) {
-            const info = await infoRes.json();
-            if (info?.name) vName = info.name;
-            if (info?.wardNo) vWardNo = String(info.wardNo);
+        const vfRes = await fetch(getStaticUrl('villages/villages.json'));
+        const ct = vfRes.headers.get('content-type') || '';
+        if (vfRes.ok && ct.includes('application/json')) {
+          const folders = await vfRes.json();
+          if (Array.isArray(folders) && folders.length > 0) {
+            villageFolders = folders;
           }
-        } catch {}
-
-        const list: Voter[] = [];
-        try {
-          const mRes = await fetch(getStaticUrl(`villages/${folder}/male.json`));
-          const mCt = mRes.headers.get('content-type') || '';
-          if (mRes.ok && mCt.includes('application/json')) {
-            const males = await mRes.json();
-            if (Array.isArray(males)) {
-              list.push(
-                ...males.map((v) => ({
-                  ...v,
-                  gender: v.gender || 'পুরুষ',
-                  villageName: vName,
-                  wardNo: v.wardNo || vWardNo || undefined,
-                }))
-              );
-            }
-          }
-        } catch {}
-
-        try {
-          const fRes = await fetch(getStaticUrl(`villages/${folder}/female.json`));
-          const fCt = fRes.headers.get('content-type') || '';
-          if (fRes.ok && fCt.includes('application/json')) {
-            const females = await fRes.json();
-            if (Array.isArray(females)) {
-              list.push(
-                ...females.map((v) => ({
-                  ...v,
-                  gender: v.gender || 'মহিলা',
-                  villageName: vName,
-                  wardNo: v.wardNo || vWardNo || undefined,
-                }))
-              );
-            }
-          }
-        } catch {}
-
-        if (list.length > 0) {
-          fallbackData[vName] = list.map((v) => prepareVoter(v, vName));
         }
       } catch {}
+
+      const defaultVillageNames: Record<string, string> = {
+        guabaria: 'গুয়াবাড়িয়া',
+        kalikabari: 'কালিকা বাড়ি',
+        godara: 'গোদাড়া',
+        borobadura: 'বড় বাদুরা',
+        hoglabunia: 'হোগলাবুনিয়া',
+        charhoglabunia: 'চর হোগলাবুনিয়া',
+        cotobadura: 'ছোট বাদুরা',
+        pathamara: 'পাঠামারা',
+        badnibhanga: 'বদনীভাঙ্গা',
+        sankibhanga: 'সানকিভাঙ্গা',
+      };
+
+      for (const folder of villageFolders) {
+        try {
+          let vName = defaultVillageNames[folder] || folder;
+          let vWardNo = '';
+
+          try {
+            const infoRes = await fetch(getStaticUrl(`villages/${folder}/info.json`));
+            const infoCt = infoRes.headers.get('content-type') || '';
+            if (infoRes.ok && infoCt.includes('application/json')) {
+              const info = await infoRes.json();
+              if (info?.name) vName = info.name;
+              if (info?.wardNo) vWardNo = String(info.wardNo);
+            }
+          } catch {}
+
+          const list: Voter[] = [];
+          try {
+            const mRes = await fetch(getStaticUrl(`villages/${folder}/male.json`));
+            const mCt = mRes.headers.get('content-type') || '';
+            if (mRes.ok && mCt.includes('application/json')) {
+              const males = await mRes.json();
+              if (Array.isArray(males)) {
+                list.push(
+                  ...males.map((v) => ({
+                    ...v,
+                    gender: v.gender || 'পুরুষ',
+                    villageName: vName,
+                    wardNo: v.wardNo || vWardNo || undefined,
+                  }))
+                );
+              }
+            }
+          } catch {}
+
+          try {
+            const fRes = await fetch(getStaticUrl(`villages/${folder}/female.json`));
+            const fCt = fRes.headers.get('content-type') || '';
+            if (fRes.ok && fCt.includes('application/json')) {
+              const females = await fRes.json();
+              if (Array.isArray(females)) {
+                list.push(
+                  ...females.map((v) => ({
+                    ...v,
+                    gender: v.gender || 'মহিলা',
+                    villageName: vName,
+                    wardNo: v.wardNo || vWardNo || undefined,
+                  }))
+                );
+              }
+            }
+          } catch {}
+
+          if (list.length > 0) {
+            fallbackData[vName] = list.map((v) => prepareVoter(v, vName));
+          }
+        } catch {}
+      }
+
+      baseBundled = fallbackData;
     }
 
-    setVillagesData(fallbackData);
-    return fallbackData;
+    bundledVillagesRef.current = baseBundled;
+    setBundledVillageNames(Object.keys(baseBundled));
+
+    // 1. Immediately merge cached cloud villages for instant startup
+    const cachedCloud = await loadCachedCloudVillages();
+    const initialMerged = mergeBundledAndCloudVillages(baseBundled, cachedCloud);
+    setVillagesData(initialMerged);
+
+    // 2. Background sync latest cloud villages from Firebase RTDB
+    if (navigator.onLine) {
+      syncCloudVillagesWithCache(5000)
+        .then((syncedCloud) => {
+          const updatedMerged = mergeBundledAndCloudVillages(
+            bundledVillagesRef.current,
+            syncedCloud
+          );
+          setVillagesData(updatedMerged);
+        })
+        .catch(() => {});
+    }
+
+    return initialMerged;
   }, [getStaticUrl]);
+
+  useEffect(() => {
+    const handleLocalCloudVillagesUpdate = () => {
+      applyCloudMerge(false);
+    };
+    window.addEventListener('cloud_villages_updated', handleLocalCloudVillagesUpdate);
+    const unsubMeta = currentUser
+      ? subscribeCloudVillagesMeta(() => {
+          applyCloudMerge(true);
+        })
+      : () => {};
+    return () => {
+      window.removeEventListener('cloud_villages_updated', handleLocalCloudVillagesUpdate);
+      unsubMeta();
+    };
+  }, [currentUser, applyCloudMerge]);
 
   useEffect(() => {
     if (initialDevEmail) {
@@ -1328,6 +1392,10 @@ export const App: React.FC = () => {
           onClose={() => setIsAdminPanelOpen(false)}
           currentUserEmail={currentUser.email || ''}
           villageNames={Object.keys(villagesData)}
+          bundledVillageNames={bundledVillageNames}
+          onVillagesChanged={() => {
+            applyCloudMerge(false);
+          }}
         />
       )}
 
