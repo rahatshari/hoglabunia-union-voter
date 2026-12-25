@@ -12,7 +12,7 @@ android {
 
     defaultConfig {
         applicationId "com.voter.hoglabunia"
-        minSdk 23
+        minSdk 21
         targetSdk 34
         versionCode dynamicVersionCode
         versionName dynamicVersionName
@@ -28,6 +28,7 @@ android {
             keyPassword "voter123456"
             enableV1Signing true
             enableV2Signing true
+            enableV3Signing true
         }
     }
 
