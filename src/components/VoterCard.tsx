@@ -431,11 +431,11 @@ export const VoterCard: React.FC<VoterCardProps> = ({
                 type="button"
                 onClick={() => onOpenDetail(voter, 'info')}
                 className="rounded-xl py-2 px-1.5 sm:px-2.5 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 bg-[var(--md-surface-container-lowest)] hover:bg-[var(--md-secondary-container)]/70 text-[var(--md-on-surface)] border border-[var(--md-outline-variant)]/45 shadow-2xs transition cursor-pointer active:scale-95"
-                title="ভোটার তথ্য পোস্টার কার্ড, PRINT, SMS ও SHARE"
+                title="মূল PDF পৃষ্ঠা দেখুন ও ভোটারের অংশে অটো জুম করুন"
               >
                 <FileText className="w-4 h-4 text-[var(--md-primary)] shrink-0" />
                 <span className="text-[11px] sm:text-xs font-extrabold leading-tight whitespace-nowrap">
-                  ভোটার তথ্য
+                  মূল পিডিএফ
                 </span>
               </button>
             )}

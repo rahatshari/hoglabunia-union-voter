@@ -1,5 +1,18 @@
 import { Voter } from '../types';
-import { toBengaliConsonantSkeleton, toBengaliPhonetic } from './bengaliSearchUtils';
+import {
+  toBengaliConsonantSkeletonFromPhonetic,
+  toBengaliPhonetic,
+} from './bengaliSearchUtils';
+
+const BN_TO_EN_DIGITS: Record<string, string> = {
+  '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
+  '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+};
+
+const EN_TO_BN_DIGITS: Record<string, string> = {
+  '0': '০', '1': '১', '2': '২', '3': '৩', '4': '৪',
+  '5': '৫', '6': '৬', '7': '৭', '8': '৮', '9': '৯',
+};
 
 export function normalizeBengaliText(str: string | undefined | null): string {
   if (!str) return '';
@@ -12,20 +25,12 @@ export function normalizeBengaliText(str: string | undefined | null): string {
 
 export function convertToEnglishNumbers(str: string | number | undefined | null): string {
   if (str === undefined || str === null) return '';
-  const numMap: Record<string, string> = {
-    '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
-    '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9'
-  };
-  return String(str).replace(/[০-৯]/g, match => numMap[match] || match);
+  return String(str).replace(/[০-৯]/g, (match) => BN_TO_EN_DIGITS[match] || match);
 }
 
 export function convertToBengaliNumbers(str: string | number | undefined | null): string {
   if (str === undefined || str === null) return '';
-  const numMap: Record<string, string> = {
-    '0': '০', '1': '১', '2': '২', '3': '৩', '4': '৪',
-    '5': '৫', '6': '৬', '7': '৭', '8': '৮', '9': '৯'
-  };
-  return String(str).replace(/[0-9]/g, match => numMap[match] || match);
+  return String(str).replace(/[0-9]/g, (match) => EN_TO_BN_DIGITS[match] || match);
 }
 
 /**
@@ -262,6 +267,41 @@ export function isMigrated(voter: Voter): boolean {
   );
 }
 
+export function ensureVoterPhoneticField(
+  voter: Voter,
+  field: 'name' | 'father' | 'mother'
+): { phonetic: string; consonant: string } {
+  if (field === 'name') {
+    if (voter._phoneticName === undefined) {
+      const raw = voter.name || (voter._isMigrated ? 'মাইগ্রেট হয়েছে' : '');
+      voter._phoneticName = toBengaliPhonetic(raw);
+      voter._consonantName = toBengaliConsonantSkeletonFromPhonetic(voter._phoneticName);
+    }
+    return {
+      phonetic: voter._phoneticName,
+      consonant: voter._consonantName || '',
+    };
+  }
+  if (field === 'father') {
+    if (voter._phoneticFather === undefined) {
+      voter._phoneticFather = toBengaliPhonetic(voter.fatherName || '');
+      voter._consonantFather = toBengaliConsonantSkeletonFromPhonetic(voter._phoneticFather);
+    }
+    return {
+      phonetic: voter._phoneticFather,
+      consonant: voter._consonantFather || '',
+    };
+  }
+  if (voter._phoneticMother === undefined) {
+    voter._phoneticMother = toBengaliPhonetic(voter.motherName || '');
+    voter._consonantMother = toBengaliConsonantSkeletonFromPhonetic(voter._phoneticMother);
+  }
+  return {
+    phonetic: voter._phoneticMother,
+    consonant: voter._consonantMother || '',
+  };
+}
+
 export function prepareVoter(voter: Voter, villageFallback = ''): Voter {
   if (voter._prepared) return voter;
 
@@ -273,12 +313,6 @@ export function prepareVoter(voter: Voter, villageFallback = ''): Voter {
   const normName = normalizeBengaliText(rawDisplayName.toLowerCase());
   const normFather = normalizeBengaliText((voter.fatherName || '').toLowerCase());
   const normMother = normalizeBengaliText((voter.motherName || '').toLowerCase());
-  const phoneticName = toBengaliPhonetic(rawDisplayName);
-  const phoneticFather = toBengaliPhonetic(voter.fatherName || '');
-  const phoneticMother = toBengaliPhonetic(voter.motherName || '');
-  const consonantName = toBengaliConsonantSkeleton(rawDisplayName);
-  const consonantFather = toBengaliConsonantSkeleton(voter.fatherName || '');
-  const consonantMother = toBengaliConsonantSkeleton(voter.motherName || '');
   const normDob = convertToEnglishNumbers(voter.dob || '');
   const normSerial = convertToEnglishNumbers(voter.serialNo || '');
   const age = calculateAge(voter.dob);
@@ -293,12 +327,6 @@ export function prepareVoter(voter: Voter, villageFallback = ''): Voter {
     _normName: normName,
     _normFather: normFather,
     _normMother: normMother,
-    _phoneticName: phoneticName,
-    _phoneticFather: phoneticFather,
-    _phoneticMother: phoneticMother,
-    _consonantName: consonantName,
-    _consonantFather: consonantFather,
-    _consonantMother: consonantMother,
     _normDob: normDob,
     _normSerial: normSerial,
     _age: age,

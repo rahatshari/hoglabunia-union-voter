@@ -16,6 +16,14 @@
       ".read": "auth != null && auth.token.email != null",
       ".write": "auth != null && auth.token.email != null"
     },
+    "cloud_villages": {
+      ".read": "auth != null && auth.token.email != null",
+      ".write": "auth != null && auth.token.email != null && (auth.token.email.toLowerCase() === 'rahatsharif10448@gmail.com' || auth.token.email.toLowerCase() === 'rahatsharif504@gmail.com' || root.child('admin_emails').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true)"
+    },
+    "cloud_pdfs": {
+      ".read": "auth != null && auth.token.email != null",
+      ".write": "auth != null && auth.token.email != null && (auth.token.email.toLowerCase() === 'rahatsharif10448@gmail.com' || auth.token.email.toLowerCase() === 'rahatsharif504@gmail.com' || root.child('admin_emails').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true)"
+    },
     "users": {
       ".read": "auth != null && auth.token.email != null && (auth.token.email.toLowerCase() === 'rahatsharif10448@gmail.com' || auth.token.email.toLowerCase() === 'rahatsharif504@gmail.com' || root.child('admin_emails').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true)",
       "$emailKey": {

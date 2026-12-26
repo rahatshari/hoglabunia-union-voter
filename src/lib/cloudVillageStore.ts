@@ -10,6 +10,7 @@ import {
   registerDynamicVillageMeta,
 } from './bengaliUtils';
 import { isDeviceOffline, withTimeout } from './offlineVoterCache';
+import { deleteCloudPdfFiles } from './offlinePdfStore';
 
 const CLOUD_VILLAGES_DB_NAME = 'voter_offline_db';
 const CLOUD_VILLAGES_DB_VERSION = 1;
@@ -27,6 +28,8 @@ export interface CloudVillageMeta {
   migrated: number;
   updatedAt: number;
   updatedBy?: string;
+  hasPdf?: boolean;
+  pdfFileIds?: string[];
 }
 
 export interface CloudVillageRecord extends CloudVillageMeta {
@@ -90,9 +93,16 @@ function pickFirstString(obj: Record<string, unknown>, keys: string[]): string {
   return '';
 }
 
+function roundBoxCoord(n: unknown): number {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(0, Math.min(1, Math.round(num * 10000) / 10000));
+}
+
 /**
  * Strips heavy runtime-computed fields (_norm*, _phonetic*, _consonant*, _prepared)
- * and standardizes every voter record for compact cloud storage.
+ * and standardizes every voter record for compact cloud storage while preserving
+ * original PDF source page & bounding box metadata.
  */
 export function sanitizeVoterForCloud(
   raw: Record<string, unknown>,
@@ -136,6 +146,31 @@ export function sanitizeVoterForCloud(
   };
   if (cleanWard) baseVoter.wardNo = cleanWard;
   if (remarks) baseVoter.remarks = remarks;
+
+  // Preserve original PDF page & bounding box metadata for "মূল পিডিএফ" viewer
+  const pdfFileId = pickFirstString(raw, ['_pdfFileId', 'pdfFileId', 'fileId']);
+  const pdfFileName = pickFirstString(raw, ['_pdfFileName', 'pdfFileName', 'fileName']);
+  const pdfUrl = pickFirstString(raw, ['_pdfUrl', 'pdfUrl']);
+  const rawPageNum = Number(raw._pdfPageNum ?? raw.pdfPageNum ?? raw.pageNum);
+  if (pdfFileId) baseVoter._pdfFileId = pdfFileId;
+  if (pdfFileName) baseVoter._pdfFileName = pdfFileName;
+  if (pdfUrl) baseVoter._pdfUrl = pdfUrl;
+  if (Number.isFinite(rawPageNum) && rawPageNum > 0) {
+    baseVoter._pdfPageNum = Math.floor(rawPageNum);
+  }
+  const rawBox = (raw._pdfBox ?? raw.pdfBox) as Record<string, unknown> | undefined;
+  if (rawBox && typeof rawBox === 'object') {
+    const w = roundBoxCoord(rawBox.w);
+    const h = roundBoxCoord(rawBox.h);
+    if (w > 0 && h > 0) {
+      baseVoter._pdfBox = {
+        x: roundBoxCoord(rawBox.x),
+        y: roundBoxCoord(rawBox.y),
+        w,
+        h,
+      };
+    }
+  }
 
   const explicitMig = raw._isMigrated === true || raw.isMigrated === true;
   if (explicitMig || isMigrated(baseVoter)) {
@@ -628,6 +663,7 @@ export async function saveCloudVillage(
   let males = 0;
   let females = 0;
   let migrated = 0;
+  const pdfFileIdSet = new Set<string>();
   const compactVoters: Voter[] = input.voters.map((v) => {
     const clean = sanitizeVoterForCloud(
       v as unknown as Record<string, unknown>,
@@ -638,8 +674,12 @@ export async function saveCloudVillage(
     if (clean._isMigrated) migrated++;
     if (clean.gender === 'মহিলা') females++;
     else males++;
+    if (clean._pdfFileId) pdfFileIdSet.add(clean._pdfFileId);
     return clean;
   });
+
+  const pdfFileIds = Array.from(pdfFileIdSet);
+  const hasPdf = pdfFileIds.length > 0 || compactVoters.some((v) => Boolean(v._pdfUrl));
 
   const now = Date.now();
   const meta: CloudVillageMeta = {
@@ -653,6 +693,8 @@ export async function saveCloudVillage(
     migrated,
     updatedAt: now,
     updatedBy: input.updatedBy,
+    ...(hasPdf ? { hasPdf: true } : {}),
+    ...(pdfFileIds.length > 0 ? { pdfFileIds } : {}),
   };
 
   const fullRecord: CloudVillageRecord = {
@@ -685,6 +727,8 @@ export async function saveCloudVillage(
       name: cleanName,
       ...(cleanWard ? { wardNo: cleanWard } : {}),
       ...(cleanCenter ? { pollingCenter: cleanCenter } : {}),
+      ...(hasPdf ? { hasPdf: true } : {}),
+      ...(pdfFileIds.length > 0 ? { pdfFileIds } : {}),
       updatedAt: now,
       updatedBy: input.updatedBy,
       voters: compactVoters,
@@ -706,6 +750,7 @@ export async function saveCloudVillage(
 
 /**
  * Deletes a cloud village (either removes an added village or reverts a replaced bundled village back to bundled data).
+ * Also cleans up any cloud PDFs exclusively referenced by the removed village.
  */
 export async function deleteCloudVillage(
   villageKeyOrName: string
@@ -715,20 +760,43 @@ export async function deleteCloudVillage(
     ? villageKeyOrName
     : encodeVillageCloudKey(villageKeyOrName);
 
+  const removedRecord = cached[key];
   delete cached[key];
   await saveCachedCloudVillages(cached);
+
+  // Collect PDF IDs still referenced by remaining cloud villages
+  const stillReferencedPdfIds = new Set<string>();
+  for (const rec of Object.values(cached)) {
+    for (const fid of rec?.pdfFileIds || []) stillReferencedPdfIds.add(fid);
+    for (const v of rec?.voters || []) {
+      if (v?._pdfFileId) stillReferencedPdfIds.add(v._pdfFileId);
+    }
+  }
+  const candidateDeletePdfIds = new Set<string>(removedRecord?.pdfFileIds || []);
+  for (const v of removedRecord?.voters || []) {
+    if (v?._pdfFileId) candidateDeletePdfIds.add(v._pdfFileId);
+  }
+  const orphanedPdfIds = Array.from(candidateDeletePdfIds).filter(
+    (fid) => !stillReferencedPdfIds.has(fid)
+  );
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('cloud_villages_updated'));
   }
 
   if (isDeviceOffline()) {
+    if (orphanedPdfIds.length > 0) {
+      await deleteCloudPdfFiles(orphanedPdfIds);
+    }
     return { success: true, cloudSynced: false };
   }
 
   try {
     await remove(ref(database, `cloud_villages/meta/${key}`));
     await remove(ref(database, `cloud_villages/data/${key}`));
+    if (orphanedPdfIds.length > 0) {
+      await deleteCloudPdfFiles(orphanedPdfIds);
+    }
     return { success: true, cloudSynced: true };
   } catch (err: any) {
     return {

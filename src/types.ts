@@ -1,3 +1,10 @@
+export interface VoterPdfBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface Voter {
   serialNo?: string;
   name?: string;
@@ -29,6 +36,13 @@ export interface Voter {
   _profession?: string;
   _gender?: string;
   _prepared?: boolean;
+
+  // Source PDF page & normalized bounding box for "মূল পিডিএফ" auto-zoom viewer
+  _pdfFileId?: string;
+  _pdfFileName?: string;
+  _pdfPageNum?: number;
+  _pdfBox?: VoterPdfBox;
+  _pdfUrl?: string;
 }
 
 export interface VillageSummary {

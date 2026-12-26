@@ -57,6 +57,8 @@ import { AdminControlsTab } from './AdminControlsTab';
 import { AdminVillagesTab } from './AdminVillagesTab';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 
+export type AdminTabId = 'users' | 'history' | 'add_user' | 'villages' | 'admins' | 'controls';
+
 interface AdminPanelModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -64,9 +66,8 @@ interface AdminPanelModalProps {
   villageNames?: string[];
   bundledVillageNames?: string[];
   onVillagesChanged?: () => void;
+  initialTab?: AdminTabId;
 }
-
-type AdminTabId = 'users' | 'history' | 'add_user' | 'villages' | 'admins' | 'controls';
 
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   isOpen,
@@ -75,16 +76,23 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   villageNames = [],
   bundledVillageNames = [],
   onVillagesChanged,
+  initialTab,
 }) => {
   useLockBodyScroll(isOpen);
   const [data, setData] = useState<AdminPanelData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<AdminTabId>('users');
+  const [activeTab, setActiveTab] = useState<AdminTabId>(initialTab || 'users');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'active' | 'blocked' | 'admin'>('all');
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [historyInitialEmail, setHistoryInitialEmail] = useState<string>('all');
+
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   // Add User Form State
   const [newEmail, setNewEmail] = useState('');
@@ -839,7 +847,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             }`}
           >
             <span>🏡</span>
-            <span>গ্রাম ম্যানেজ (JSON)</span>
+            <span>গ্রাম ম্যানেজ (PDF/JSON)</span>
           </button>
 
           <button

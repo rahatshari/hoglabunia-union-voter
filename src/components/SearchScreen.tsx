@@ -93,7 +93,8 @@ interface SearchScreenProps {
   onStateChange?: (search: AppSearchFilters, settings: AppSettings) => void;
 }
 
-const RENDER_BATCH_SIZE = 40;
+const RENDER_BATCH_SIZE = 24;
+const LOAD_MORE_BATCH_SIZE = 32;
 
 interface SearchFieldMeta {
   id: SearchFieldMode;
@@ -248,7 +249,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   useLockBodyScroll(showMoreMenu || showSortMenu);
 
   const [settings, setSettings] = useState<AppSettings>(() => ({
-    fullList: initialSettings?.fullList ?? false,
+    fullList: initialSettings?.fullList ?? true,
     stats: initialSettings?.stats ?? false,
     migrated: initialSettings?.migrated ?? false,
     viewMode: initialSettings?.viewMode ?? 'card',
@@ -291,14 +292,16 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     }
   }, [search, settings, onStateChange]);
 
-  const totalActive = useMemo(
-    () => voters.filter((v) => (v._isMigrated !== undefined ? !v._isMigrated : !isMigrated(v))).length,
-    [voters]
-  );
-  const totalMigrated = useMemo(
-    () => voters.filter((v) => (v._isMigrated !== undefined ? v._isMigrated : isMigrated(v))).length,
-    [voters]
-  );
+  const { totalActive, totalMigrated } = useMemo(() => {
+    let active = 0;
+    let migrated = 0;
+    for (let i = 0; i < voters.length; i++) {
+      const v = voters[i];
+      if (v._isMigrated !== undefined ? v._isMigrated : isMigrated(v)) migrated++;
+      else active++;
+    }
+    return { totalActive: active, totalMigrated: migrated };
+  }, [voters]);
 
   const computedVillageOptions: VillageMenuOption[] = useMemo(() => {
     if (villageOptions && villageOptions.length > 0) return villageOptions;
@@ -308,24 +311,26 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     ];
   }, [villageOptions, villageNames]);
 
+  const needsProfessionStats = settings.stats || activeField === 'profession';
   const professionStats = useMemo(() => {
-    const activeData = voters.filter((v) =>
-      v._isMigrated !== undefined ? !v._isMigrated : !isMigrated(v)
-    );
+    if (!needsProfessionStats) return {};
     const counts: Record<string, number> = {};
-    activeData.forEach((v) => {
+    for (let i = 0; i < voters.length; i++) {
+      const v = voters[i];
+      if (v._isMigrated !== undefined ? v._isMigrated : isMigrated(v)) continue;
       const prof = (v._profession || v.profession || '').trim();
       const label = prof === '' || prof === 'nan' ? 'পেশা দেওয়া নেই' : prof;
       counts[label] = (counts[label] || 0) + 1;
-    });
+    }
     return counts;
-  }, [voters]);
+  }, [voters, needsProfessionStats]);
 
   const uniqueProfessions = useMemo(() => {
+    if (!needsProfessionStats) return [];
     return Object.keys(professionStats)
       .filter((p) => p !== 'পেশা দেওয়া নেই')
       .sort((a, b) => a.localeCompare(b, 'bn'));
-  }, [professionStats]);
+  }, [professionStats, needsProfessionStats]);
 
   const filteredVoters = useMemo(
     () => filterAndSortVoters(voters, search, settings, annotationsMap),
@@ -352,7 +357,9 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) {
-          setRenderedCount((prev) => Math.min(prev + RENDER_BATCH_SIZE, filteredVoters.length));
+          setRenderedCount((prev) =>
+            Math.min(prev + LOAD_MORE_BATCH_SIZE, filteredVoters.length)
+          );
         }
       },
       { rootMargin: '320px' }
@@ -562,6 +569,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   };
 
   const isCriteriaActive = hasActiveSearchCriteria(search, settings);
+  const hasFilterApplied = hasActiveSearchCriteria(search, { ...settings, fullList: false });
   const ActiveFieldIcon = activeFieldMeta.icon;
 
   const sortLabels: Record<VoterSortOption, string> = {
@@ -1072,8 +1080,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           </div>
         )}
 
-        {/* Recent Searches Row (shown when search is empty) */}
-        {!isCriteriaActive && recentSearches.length > 0 && (
+        {/* Recent Searches Row (shown when query is empty) */}
+        {!(search.query || '').trim() && recentSearches.length > 0 && (
           <div className="flex items-center gap-2 flex-wrap pt-0.5">
             <span className="text-[11px] font-bold text-[var(--md-on-surface-variant)] inline-flex items-center gap-1">
               <History className="w-3.5 h-3.5" />
@@ -1138,12 +1146,12 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           </button>
         )}
 
-        {isCriteriaActive && (
+        {hasFilterApplied && (
           <button
             type="button"
             onClick={() => {
               handleClearAllFilters();
-              setSettings((s) => ({ ...s, fullList: false, migrated: false }));
+              setSettings((s) => ({ ...s, fullList: true, migrated: false }));
             }}
             className="m3-btn-outlined h-9 px-3.5 text-xs text-[var(--md-error)] inline-flex items-center gap-1"
           >

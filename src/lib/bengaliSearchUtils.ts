@@ -68,12 +68,23 @@ function canonicalizeTitleToken(token: string): string {
   return clean;
 }
 
+const MAX_WORD_CACHE_SIZE = 20000;
+const phoneticWordCache = new Map<string, string>();
+const skeletonWordCache = new Map<string, string>();
+
 /**
- * Converts a single Bengali token into a canonical phonetic form.
+ * Converts a single Bengali token into a canonical phonetic form (memoized per word).
  */
 export function toBengaliPhoneticWord(rawToken: string): string {
+  if (!rawToken) return '';
+  const cached = phoneticWordCache.get(rawToken);
+  if (cached !== undefined) return cached;
+
   let w = canonicalizeTitleToken(basicNormalizeBengali(rawToken));
-  if (!w) return '';
+  if (!w) {
+    if (phoneticWordCache.size < MAX_WORD_CACHE_SIZE) phoneticWordCache.set(rawToken, '');
+    return '';
+  }
 
   // Remove punctuation, zero-width joiners, chandrabindu, visarga
   w = w.replace(/[\u200C\u200Dঁঃ.,:;/\\()'"\-_*#]/g, '');
@@ -115,6 +126,9 @@ export function toBengaliPhoneticWord(rawToken: string): string {
   // Collapse consecutive identical characters (e.g. from vowel/consonant merges)
   w = w.replace(/(.)\1+/g, '$1');
 
+  if (phoneticWordCache.size < MAX_WORD_CACHE_SIZE) {
+    phoneticWordCache.set(rawToken, w);
+  }
   return w;
 }
 
@@ -123,11 +137,13 @@ export function toBengaliPhoneticWord(rawToken: string): string {
  */
 export function toBengaliPhonetic(str: string | undefined | null): string {
   if (!str) return '';
-  return basicNormalizeBengali(str)
-    .split(/[\s,./\-()]+/)
-    .map(toBengaliPhoneticWord)
-    .filter(Boolean)
-    .join(' ');
+  const parts = str.split(/[\s,./\-()]+/);
+  let out = '';
+  for (let i = 0; i < parts.length; i++) {
+    const p = toBengaliPhoneticWord(parts[i]);
+    if (p) out = out ? `${out} ${p}` : p;
+  }
+  return out;
 }
 
 /**
@@ -141,6 +157,9 @@ export function toBengaliPhonetic(str: string | undefined | null): string {
  */
 export function toBengaliWordSkeleton(phoneticWord: string): string {
   if (!phoneticWord) return '';
+  const cached = skeletonWordCache.get(phoneticWord);
+  if (cached !== undefined) return cached;
+
   let s = phoneticWord;
 
   // Map leading independent vowel to canonical 'আ' / 'ই' / 'উ' / 'এ' so initial vowel presence is preserved
@@ -170,17 +189,25 @@ export function toBengaliWordSkeleton(phoneticWord: string): string {
 
   // Collapse consecutive identical consonants
   const combined = (prefix + core).replace(/(.)\1+/g, '$1');
+  if (skeletonWordCache.size < MAX_WORD_CACHE_SIZE) {
+    skeletonWordCache.set(phoneticWord, combined);
+  }
   return combined;
 }
 
-export function toBengaliConsonantSkeleton(str: string | undefined | null): string {
-  const phonetic = toBengaliPhonetic(str);
+export function toBengaliConsonantSkeletonFromPhonetic(phonetic: string | undefined | null): string {
   if (!phonetic) return '';
-  return phonetic
-    .split(' ')
-    .map(toBengaliWordSkeleton)
-    .filter(Boolean)
-    .join(' ');
+  const parts = phonetic.split(' ');
+  let out = '';
+  for (let i = 0; i < parts.length; i++) {
+    const sk = toBengaliWordSkeleton(parts[i]);
+    if (sk) out = out ? `${out} ${sk}` : sk;
+  }
+  return out;
+}
+
+export function toBengaliConsonantSkeleton(str: string | undefined | null): string {
+  return toBengaliConsonantSkeletonFromPhonetic(toBengaliPhonetic(str));
 }
 
 /**

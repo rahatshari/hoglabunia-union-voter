@@ -30,9 +30,10 @@ import { Toast } from './components/Toast';
 import { InstallPwaBanner } from './components/InstallPwaBanner';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { VoterSlipModal } from './components/VoterSlipModal';
-import { AdminPanelModal } from './components/AdminPanelModal';
+import { AdminPanelModal, AdminTabId } from './components/AdminPanelModal';
 import { ThemeSettingsSheet } from './components/ThemeSettingsSheet';
 import { VoterDetailSheet, VoterDetailTab } from './components/VoterDetailSheet';
+import { PdfPageViewerModal } from './components/PdfPageViewerModal';
 import { VillageMenuOption } from './components/VillageDropdownMenu';
 import {
   DEFAULT_APP_CONFIG,
@@ -132,14 +133,15 @@ export const App: React.FC = () => {
   );
   const [slipQueue, setSlipQueue] = useState<Voter[]>(() => getSlipQueue());
 
-  // Voter Detail Sheet State
+  // Original PDF Page Viewer & Voter Detail Sheet State
+  const [pdfViewerVoter, setPdfViewerVoter] = useState<Voter | null>(null);
   const [detailVoter, setDetailVoter] = useState<Voter | null>(null);
   const [detailTab, setDetailTab] = useState<VoterDetailTab>('info');
 
   // State saved across reloads
   const [savedSearch, setSavedSearch] = useState<AppSearchFilters>({ ...EMPTY_FILTERS });
   const [savedSettings, setSavedSettings] = useState<AppSettings>({
-    fullList: false,
+    fullList: true,
     stats: false,
     migrated: false,
     viewMode: 'card',
@@ -153,6 +155,7 @@ export const App: React.FC = () => {
   const [slipModalVoter, setSlipModalVoter] = useState<Voter | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTabId | undefined>(undefined);
   const [appConfig, setAppConfig] = useState<AppGlobalConfig>(() => loadStoredAppConfig());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [loginAlert, setLoginAlert] = useState<{ text: string; isError: boolean } | null>(null);
@@ -386,8 +389,12 @@ export const App: React.FC = () => {
 
   const handleOpenVoterDetail = useCallback(
     (voter: Voter, tab: VoterDetailTab = 'info') => {
-      setDetailVoter(voter);
-      setDetailTab(tab);
+      if (tab === 'info') {
+        setPdfViewerVoter(voter);
+      } else {
+        setDetailVoter(voter);
+        setDetailTab(tab);
+      }
     },
     []
   );
@@ -471,13 +478,13 @@ export const App: React.FC = () => {
   }, []);
 
   const loadVillages = useCallback(async () => {
-    const isAndroidLocalAssets =
+    const isLocalDevExpress =
       typeof window !== 'undefined' &&
-      window.location.hostname === 'appassets.androidplatform.net';
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
     let baseBundled: Record<string, Voter[]> | null = null;
 
-    if (!isAndroidLocalAssets && navigator.onLine) {
+    if (isLocalDevExpress && navigator.onLine) {
       try {
         const res = await fetch('/api/villages-data');
         const contentType = res.headers.get('content-type') || '';
@@ -499,7 +506,6 @@ export const App: React.FC = () => {
     }
 
     if (!baseBundled) {
-      const fallbackData: Record<string, Voter[]> = {};
       let villageFolders = [
         'guabaria',
         'kalikabari',
@@ -537,64 +543,74 @@ export const App: React.FC = () => {
         sankibhanga: 'সানকিভাঙ্গা',
       };
 
-      for (const folder of villageFolders) {
+      const fetchJsonSafe = async (url: string): Promise<any | null> => {
         try {
-          let vName = defaultVillageNames[folder] || folder;
-          let vWardNo = '';
+          const res = await fetch(url);
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            return await res.json();
+          }
+        } catch {}
+        return null;
+      };
 
-          try {
-            const infoRes = await fetch(getStaticUrl(`villages/${folder}/info.json`));
-            const infoCt = infoRes.headers.get('content-type') || '';
-            if (infoRes.ok && infoCt.includes('application/json')) {
-              const info = await infoRes.json();
-              if (info?.name) vName = info.name;
-              if (info?.wardNo) vWardNo = String(info.wardNo);
-            }
-          } catch {}
+      // Load all villages and their info/male/female files concurrently for instant startup
+      const villageResults = await Promise.all(
+        villageFolders.map(async (folder) => {
+          const [info, males, females] = await Promise.all([
+            fetchJsonSafe(getStaticUrl(`villages/${folder}/info.json`)),
+            fetchJsonSafe(getStaticUrl(`villages/${folder}/male.json`)),
+            fetchJsonSafe(getStaticUrl(`villages/${folder}/female.json`)),
+          ]);
 
-          const list: Voter[] = [];
-          try {
-            const mRes = await fetch(getStaticUrl(`villages/${folder}/male.json`));
-            const mCt = mRes.headers.get('content-type') || '';
-            if (mRes.ok && mCt.includes('application/json')) {
-              const males = await mRes.json();
-              if (Array.isArray(males)) {
-                list.push(
-                  ...males.map((v) => ({
+          const vName: string = info?.name || defaultVillageNames[folder] || folder;
+          const vWardNo: string = info?.wardNo ? String(info.wardNo) : '';
+          const preparedList: Voter[] = [];
+
+          if (Array.isArray(males)) {
+            for (let i = 0; i < males.length; i++) {
+              const v = males[i];
+              preparedList.push(
+                prepareVoter(
+                  {
                     ...v,
                     gender: v.gender || 'পুরুষ',
                     villageName: vName,
                     wardNo: v.wardNo || vWardNo || undefined,
-                  }))
-                );
-              }
+                  },
+                  vName
+                )
+              );
             }
-          } catch {}
+          }
 
-          try {
-            const fRes = await fetch(getStaticUrl(`villages/${folder}/female.json`));
-            const fCt = fRes.headers.get('content-type') || '';
-            if (fRes.ok && fCt.includes('application/json')) {
-              const females = await fRes.json();
-              if (Array.isArray(females)) {
-                list.push(
-                  ...females.map((v) => ({
+          if (Array.isArray(females)) {
+            for (let i = 0; i < females.length; i++) {
+              const v = females[i];
+              preparedList.push(
+                prepareVoter(
+                  {
                     ...v,
                     gender: v.gender || 'মহিলা',
                     villageName: vName,
                     wardNo: v.wardNo || vWardNo || undefined,
-                  }))
-                );
-              }
+                  },
+                  vName
+                )
+              );
             }
-          } catch {}
-
-          if (list.length > 0) {
-            fallbackData[vName] = list.map((v) => prepareVoter(v, vName));
           }
-        } catch {}
-      }
 
+          return { vName, preparedList };
+        })
+      );
+
+      const fallbackData: Record<string, Voter[]> = {};
+      for (const item of villageResults) {
+        if (item.preparedList.length > 0) {
+          fallbackData[item.vName] = item.preparedList;
+        }
+      }
       baseBundled = fallbackData;
     }
 
@@ -606,10 +622,18 @@ export const App: React.FC = () => {
     const initialMerged = mergeBundledAndCloudVillages(baseBundled, cachedCloud);
     setVillagesData(initialMerged);
 
-    // 2. Background sync latest cloud villages from Firebase RTDB
+    // 2. Background sync latest cloud villages from Firebase RTDB (skip re-render if unchanged)
     if (navigator.onLine) {
+      const toCloudSig = (map: Record<string, { updatedAt?: number }>) =>
+        Object.entries(map || {})
+          .map(([k, v]) => `${k}:${v?.updatedAt || 0}`)
+          .sort()
+          .join('|');
+      const initialSig = toCloudSig(cachedCloud);
+
       syncCloudVillagesWithCache(5000)
         .then((syncedCloud) => {
+          if (toCloudSig(syncedCloud) === initialSig) return;
           const updatedMerged = mergeBundledAndCloudVillages(
             bundledVillagesRef.current,
             syncedCloud
@@ -817,13 +841,13 @@ export const App: React.FC = () => {
                 setSearchTitle('সকল গ্রাম');
                 setActiveVillageKey('all');
                 setSavedSearch({ ...EMPTY_FILTERS, ...state.search });
-                setSavedSettings((prev) => ({ ...prev, ...state.settings }));
+                setSavedSettings((prev) => ({ ...prev, ...state.settings, fullList: true }));
                 setActiveScreen('search');
               } else if (data[state.activeVillage]) {
                 setSearchTitle(state.activeVillage);
                 setActiveVillageKey(state.activeVillage);
                 setSavedSearch({ ...EMPTY_FILTERS, ...state.search });
-                setSavedSettings((prev) => ({ ...prev, ...state.settings }));
+                setSavedSettings((prev) => ({ ...prev, ...state.settings, fullList: true }));
                 setActiveScreen('search');
               }
             }
@@ -847,6 +871,10 @@ export const App: React.FC = () => {
   // Android Hardware Back & Browser History Handler
   useEffect(() => {
     const handleBackAction = (): boolean => {
+      if (pdfViewerVoter) {
+        setPdfViewerVoter(null);
+        return true;
+      }
       if (detailVoter) {
         setDetailVoter(null);
         return true;
@@ -887,6 +915,7 @@ export const App: React.FC = () => {
     };
   }, [
     activeScreen,
+    pdfViewerVoter,
     detailVoter,
     isSlipModalOpen,
     isThemeSheetOpen,
@@ -908,9 +937,15 @@ export const App: React.FC = () => {
       query: preset?.profession || '',
       ageGroup: preset?.ageGroup || '',
     };
+    const nextSettings: AppSettings = {
+      ...savedSettings,
+      fullList: true,
+      migrated: false,
+    };
     setSearchTitle(village);
     setActiveVillageKey(village);
     setSavedSearch(nextSearch);
+    setSavedSettings(nextSettings);
     setActiveScreen('search');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     window.history.pushState({ screen: 'search', village }, 'Search', '#search');
@@ -918,7 +953,7 @@ export const App: React.FC = () => {
     const state: SavedAppState = {
       activeVillage: village,
       search: nextSearch,
-      settings: savedSettings,
+      settings: nextSettings,
     };
     safeLocalSet('voterAppSavedState', JSON.stringify(state));
   };
@@ -952,7 +987,7 @@ export const App: React.FC = () => {
     };
     const nextSettings: AppSettings = {
       ...savedSettings,
-      fullList: preset?.fullList ?? savedSettings.fullList,
+      fullList: preset?.fullList ?? true,
       migrated: false,
     };
     setSearchTitle('সকল গ্রাম');
@@ -1306,7 +1341,7 @@ export const App: React.FC = () => {
                   handleOpenGlobalSearch({
                     ageGroup: preset?.ageGroup,
                     profession: preset?.profession,
-                    fullList: !preset?.ageGroup && !preset?.profession,
+                    fullList: true,
                   });
                 }
               }}
@@ -1346,7 +1381,26 @@ export const App: React.FC = () => {
         userEmail={currentUser.email}
       />
 
-      {/* Voter Detail, Campaign Note & QR Bottom Sheet */}
+      {/* Original PDF Page Viewer with Auto-Zoom to Voter Box ("মূল পিডিএফ") */}
+      <PdfPageViewerModal
+        voter={pdfViewerVoter}
+        isAdmin={isAdmin}
+        onClose={() => setPdfViewerVoter(null)}
+        onOpenAdminPdfUpload={
+          isAdmin
+            ? () => {
+                setAdminInitialTab('villages');
+                setIsAdminPanelOpen(true);
+              }
+            : undefined
+        }
+        onOpenDetailSheet={(v) => {
+          setDetailVoter(v);
+          setDetailTab('info');
+        }}
+      />
+
+      {/* Voter Detail, Campaign Note & QR Bottom Sheet (accessible from PDF Viewer fallback) */}
       <VoterDetailSheet
         voter={detailVoter}
         initialTab={detailTab}
@@ -1389,10 +1443,14 @@ export const App: React.FC = () => {
       {isAdmin && (
         <AdminPanelModal
           isOpen={isAdminPanelOpen}
-          onClose={() => setIsAdminPanelOpen(false)}
+          onClose={() => {
+            setIsAdminPanelOpen(false);
+            setAdminInitialTab(undefined);
+          }}
           currentUserEmail={currentUser.email || ''}
           villageNames={Object.keys(villagesData)}
           bundledVillageNames={bundledVillageNames}
+          initialTab={adminInitialTab}
           onVillagesChanged={() => {
             applyCloudMerge(false);
           }}

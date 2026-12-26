@@ -10,6 +10,7 @@ import {
   calculateAge,
   convertToBengaliNumbers,
   convertToEnglishNumbers,
+  ensureVoterPhoneticField,
   isMigrated,
   normalizeBengaliText,
   resolveVillageWardNo,
@@ -556,27 +557,30 @@ export function filterAndSortVoters(
           omniMatched = false;
           break;
         }
+        const nIdx = ensureVoterPhoneticField(voter, 'name');
+        const fIdx = ensureVoterPhoneticField(voter, 'father');
+        const mIdx = ensureVoterPhoneticField(voter, 'mother');
         const bestFieldScore = Math.max(
           scoreBengaliFuzzyMatch(
             voter.name,
             tok.norm,
             voter._normName,
-            voter._phoneticName,
-            voter._consonantName
+            nIdx.phonetic,
+            nIdx.consonant
           ),
           scoreBengaliFuzzyMatch(
             voter.fatherName,
             tok.norm,
             voter._normFather,
-            voter._phoneticFather,
-            voter._consonantFather
+            fIdx.phonetic,
+            fIdx.consonant
           ),
           scoreBengaliFuzzyMatch(
             voter.motherName,
             tok.norm,
             voter._normMother,
-            voter._phoneticMother,
-            voter._consonantMother
+            mIdx.phonetic,
+            mIdx.consonant
           ),
           scoreBengaliFuzzyMatch(voter.villageName, tok.norm),
           scoreBengaliFuzzyMatch(voter._profession || voter.profession, tok.norm),
@@ -592,34 +596,37 @@ export function filterAndSortVoters(
     }
 
     if (qName) {
+      const nIdx = ensureVoterPhoneticField(voter, 'name');
       const s = scoreBengaliFuzzyMatch(
         voter.name,
         qName,
         voter._normName,
-        voter._phoneticName,
-        voter._consonantName
+        nIdx.phonetic,
+        nIdx.consonant
       );
       if (s === 0) continue;
       if (s < matchScore) matchScore = s;
     }
     if (qFather) {
+      const fIdx = ensureVoterPhoneticField(voter, 'father');
       const s = scoreBengaliFuzzyMatch(
         voter.fatherName,
         qFather,
         voter._normFather,
-        voter._phoneticFather,
-        voter._consonantFather
+        fIdx.phonetic,
+        fIdx.consonant
       );
       if (s === 0) continue;
       if (s < matchScore) matchScore = s;
     }
     if (qMother) {
+      const mIdx = ensureVoterPhoneticField(voter, 'mother');
       const s = scoreBengaliFuzzyMatch(
         voter.motherName,
         qMother,
         voter._normMother,
-        voter._phoneticMother,
-        voter._consonantMother
+        mIdx.phonetic,
+        mIdx.consonant
       );
       if (s === 0) continue;
       if (s < matchScore) matchScore = s;
