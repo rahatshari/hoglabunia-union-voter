@@ -3,7 +3,6 @@ import { ApkDownloadState, AppUpdatePreferences, RemoteReleaseInfo } from '../ty
 import { convertToBengaliNumbers } from '../lib/bengaliUtils';
 import {
   UpdateGraceStatus,
-  formatRemainingGraceBengali,
   getAndroidNativeBridge,
   refreshWebAppCachesAndReload,
 } from '../lib/appUpdateUtils';
@@ -182,17 +181,6 @@ export const AppUpdateSettingsModal: React.FC<AppUpdateSettingsModalProps> = ({
                     <span className="inline-block text-[10px] font-black uppercase bg-emerald-600 text-white px-2 py-0.5 rounded-md">
                       নতুন ভার্সন পাওয়া গেছে!
                     </span>
-                    {graceStatus.hasUpdate && (
-                      <span
-                        className={`inline-block text-[10px] font-black px-2 py-0.5 rounded-md ${
-                          graceStatus.isMandatory
-                            ? 'bg-red-600 text-white'
-                            : 'bg-amber-200 text-amber-950'
-                        }`}
-                      >
-                        ⏳ {formatRemainingGraceBengali(graceStatus.remainingMs)}
-                      </span>
-                    )}
                   </div>
                   <h4 className="text-sm sm:text-base font-black text-emerald-950 mt-1">
                     ভার্সন v{convertToBengaliNumbers(updateInfo.versionName)} প্রস্তুত

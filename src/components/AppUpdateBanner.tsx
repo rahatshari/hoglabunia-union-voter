@@ -12,7 +12,6 @@ import {
   checkForAppUpdates,
   clearUpdateGraceRecord,
   createInitialDownloadState,
-  formatRemainingGraceBengali,
   getAndroidNativeBridge,
   getInstalledAppVersion,
   getSessionDismissedVersion,
@@ -22,13 +21,11 @@ import {
   loadUpdatePrefs,
   normalizeVersionJson,
   pickNewestRemoteRelease,
-  refreshWebAppCachesAndReload,
   saveUpdatePrefs,
   setSessionDismissedVersion,
   shouldShowAutoUpdatePopup,
   triggerUpdateNotifications,
 } from '../lib/appUpdateUtils';
-import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 import { AppUpdateSettingsModal } from './AppUpdateSettingsModal';
 import { InAppDownloadManagerPanel } from './InAppDownloadManagerPanel';
 
@@ -52,7 +49,6 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(() =>
     getSessionDismissedVersion()
   );
-  const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [downloadState, setDownloadState] = useState<ApkDownloadState>(() =>
     createInitialDownloadState()
   );
@@ -139,7 +135,6 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
             mergedTarget = best;
             return best;
           });
-          setNowTick(Date.now());
           const latestPrefs = loadUpdatePrefs();
           setPrefs(latestPrefs);
 
@@ -151,15 +146,7 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
             );
           }
 
-          const grace = getUpdateGraceStatus({
-            remote: mergedTarget,
-            installedCode: installed.versionCode,
-            installedName: installed.versionName,
-            now: Date.now(),
-          });
-
           if (
-            grace.isMandatory ||
             shouldShowAutoUpdatePopup({
               remote: mergedTarget,
               prefs: latestPrefs,
@@ -178,15 +165,6 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
       if (unsubRelease) unsubRelease();
     };
   }, [globalAutoUpdateEnabled]);
-
-  // Live 15-second clock ticker to update 3-hour grace countdown & enforce mandatory lock smoothly
-  useEffect(() => {
-    if (!updateInfo) return;
-    const ticker = setInterval(() => {
-      setNowTick(Date.now());
-    }, 15000);
-    return () => clearInterval(ticker);
-  }, [updateInfo]);
 
   // Listen for live progress & install permission events from AndroidNative Download Manager
   useEffect(() => {
@@ -269,7 +247,6 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
 
         if (res.updateInfo) {
           setUpdateInfo((prev) => pickNewestRemoteRelease([prev, res.updateInfo]) || res.updateInfo);
-          setNowTick(Date.now());
           if (manual) {
             setDismissedVersion(null);
             setSessionDismissedVersion(null);
@@ -283,16 +260,8 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
             );
           }
 
-          const grace = getUpdateGraceStatus({
-            remote: res.updateInfo,
-            installedCode: res.installedCode,
-            installedName: res.installedName,
-            now: Date.now(),
-          });
-
           if (
             manual ||
-            grace.isMandatory ||
             shouldShowAutoUpdatePopup({
               remote: res.updateInfo,
               prefs: latestPrefs,
@@ -367,7 +336,6 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
     (window as any).__CHECK_APP_UPDATE__ = (mockInfo?: RemoteReleaseInfo) => {
       if (mockInfo) {
         setUpdateInfo(mockInfo);
-        setNowTick(Date.now());
         setDismissedVersion(null);
         setSessionDismissedVersion(null);
         setDownloadState(createInitialDownloadState(mockInfo.versionName, mockInfo.apkUrl));
@@ -640,104 +608,20 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
     remote: updateInfo,
     installedCode: currentVersionCode,
     installedName: currentVersionName,
-    now: nowTick,
   });
 
-  const showMandatoryLock = Boolean(updateInfo && graceStatus.hasUpdate && graceStatus.isMandatory);
-  useLockBodyScroll(showMandatoryLock);
-
-  const showFloatingBanner =
-    !showMandatoryLock &&
-    shouldShowAutoUpdatePopup({
-      remote: updateInfo,
-      prefs,
-      globalAutoUpdateEnabled,
-      sessionDismissedVersion: dismissedVersion,
-    });
+  const showFloatingBanner = shouldShowAutoUpdatePopup({
+    remote: updateInfo,
+    prefs,
+    globalAutoUpdateEnabled,
+    sessionDismissedVersion: dismissedVersion,
+  });
 
   const isUpdating = downloadState.status === 'downloading';
 
   return (
     <>
-      {/* MANDATORY UPDATE FULL-SCREEN LOCK (Triggered strictly after 3-hour grace expires) */}
-      {showMandatoryLock && updateInfo && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="mandatory-update-title"
-          data-testid="mandatory-update-lock"
-          className="fixed inset-0 z-[300] bg-slate-950/90 flex items-center justify-center p-4 overflow-y-auto overscroll-contain"
-        >
-          <div className="w-full max-w-md bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white rounded-3xl shadow-2xl border-2 border-red-400/60 p-5 sm:p-6 space-y-4">
-            <div className="flex items-start gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-red-500/20 border border-red-400/50 flex items-center justify-center text-2xl shrink-0">
-                ⛔
-              </div>
-              <div>
-                <span className="inline-block text-[10px] font-black uppercase tracking-wider bg-red-500 text-white px-2.5 py-0.5 rounded-md">
-                  বাধ্যতামূলক আপডেট (৩ ঘণ্টা সময় শেষ)
-                </span>
-                <h2
-                  id="mandatory-update-title"
-                  className="text-base sm:text-lg font-black text-white mt-1.5 leading-snug"
-                >
-                  অ্যাপ চালিয়ে যেতে নতুন ভার্সন v{convertToBengaliNumbers(updateInfo.versionName)} আপডেট করুন
-                </h2>
-                <p className="text-[11px] text-indigo-200 mt-1">
-                  বর্তমান ভার্সন: v{convertToBengaliNumbers(currentVersionName)} → নতুন ভার্সন: v
-                  {convertToBengaliNumbers(updateInfo.versionName)}
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-white/5 border border-white/10 rounded-2xl p-3 text-xs text-indigo-100 leading-relaxed max-h-28 overflow-y-auto">
-              {updateInfo.releaseNotes}
-            </div>
-
-            {updateStatusText && (
-              <div className="bg-emerald-500/20 border border-emerald-400/40 text-emerald-100 rounded-xl px-3 py-2 text-xs font-bold">
-                {updateStatusText}
-              </div>
-            )}
-
-            <InAppDownloadManagerPanel
-              downloadState={downloadState}
-              versionName={updateInfo.versionName}
-              isAndroidNative={isAndroidNative}
-              canInstallPkgs={canInstallPkgs}
-              compact
-              onStartDownload={handleInstallUpdate}
-              onForceRedownload={handleForceRedownload}
-              onCancelDownload={handleCancelDownload}
-              onInstallDownloaded={handleInstallDownloadedApk}
-              onOpenInstallPermission={handleOpenInstallPermission}
-            />
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
-              <button
-                type="button"
-                disabled={isChecking}
-                onClick={() => runUpdateCheck(true)}
-                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold text-indigo-100 cursor-pointer transition"
-              >
-                {isChecking ? '⏳ চেক হচ্ছে...' : '🔄 ভার্সন পুনরায় যাচাই'}
-              </button>
-
-              {!isAndroidNative && (
-                <button
-                  type="button"
-                  onClick={() => refreshWebAppCachesAndReload()}
-                  className="px-3 py-2 rounded-xl bg-indigo-500/30 hover:bg-indigo-500/50 text-[11px] font-bold text-white cursor-pointer transition"
-                >
-                  ⚡ ওয়েব ভার্সন রিলোড
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* NON-BLOCKING FLOATING BANNER DURING 3-HOUR GRACE PERIOD */}
+      {/* NON-BLOCKING OPTIONAL UPDATE NOTIFICATION BANNER */}
       {!isSettingsOpen && showFloatingBanner && updateInfo && (
         <div
           role="region"
@@ -754,9 +638,6 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[11px] font-black uppercase tracking-wider bg-emerald-500 text-slate-950 px-2 py-0.5 rounded-md">
                       নতুন আপডেট এসেছে!
-                    </span>
-                    <span className="text-[11px] font-bold bg-amber-400/20 border border-amber-300/40 text-amber-200 px-2 py-0.5 rounded-md">
-                      ⏳ {formatRemainingGraceBengali(graceStatus.remainingMs)}
                     </span>
                   </div>
                   <h4 className="text-sm sm:text-base font-black text-white mt-1">
@@ -776,10 +657,6 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
                 ✕
               </button>
             </div>
-
-            <p className="text-[11px] text-amber-100/95 bg-amber-500/10 border border-amber-400/25 rounded-xl px-2.5 py-1.5 font-semibold">
-              ℹ️ ৩ ঘণ্টা পর্যন্ত আপডেট ছাড়া চালানো যাবে; এরপর অ্যাপ চালিয়ে যেতে আপডেট বাধ্যতামূলক হবে।
-            </p>
 
             {/* Show compact in-app download progress right on the banner if download started or completed */}
             {downloadState.status !== 'idle' && (

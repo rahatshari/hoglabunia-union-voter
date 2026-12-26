@@ -715,7 +715,7 @@ export function getUpdateGraceStatus(params: {
   const remainingMs = Math.max(0, MANDATORY_UPDATE_GRACE_MS - elapsedMs);
   return {
     hasUpdate: true,
-    isMandatory: remainingMs === 0,
+    isMandatory: false,
     remainingMs,
     elapsedMs,
     firstDetectedAt: grace.firstDetectedAt,

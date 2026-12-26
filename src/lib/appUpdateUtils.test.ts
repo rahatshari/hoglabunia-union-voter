@@ -136,13 +136,13 @@ test('normalizeGitHubRelease and normalizeVersionJson handle release payloads cl
   assert.equal(jsonVer.versionName, '1.0.14');
 });
 
-test('getUpdateGraceStatus allows 3 hours grace then enforces mandatory update', () => {
+test('getUpdateGraceStatus never enforces mandatory update lock even after 3+ hours', () => {
   clearUpdateGraceRecord();
   const remote = {
     versionCode: 120,
     versionName: '1.0.20',
     apkUrl: 'https://gh.test/v1.0.20.apk',
-    releaseNotes: 'Mandatory update after 3h',
+    releaseNotes: 'Optional update',
   };
 
   const t0 = 1_700_000_000_000;
@@ -156,7 +156,7 @@ test('getUpdateGraceStatus allows 3 hours grace then enforces mandatory update',
   assert.equal(firstCheck.isMandatory, false);
   assert.equal(firstCheck.remainingMs, MANDATORY_UPDATE_GRACE_MS);
 
-  // Check at +2h 30m: still allowed
+  // Check at +2h 30m: optional
   const after2h30 = getUpdateGraceStatus({
     remote,
     installedCode: 100,
@@ -164,9 +164,8 @@ test('getUpdateGraceStatus allows 3 hours grace then enforces mandatory update',
     now: t0 + (2 * 60 + 30) * 60 * 1000,
   });
   assert.equal(after2h30.isMandatory, false);
-  assert.equal(after2h30.remainingMs, 30 * 60 * 1000);
 
-  // Check at +3h 1m: mandatory update triggered
+  // Check at +3h 1m and +30 days: still optional (never blocks app usage)
   const after3h1m = getUpdateGraceStatus({
     remote,
     installedCode: 100,
@@ -174,8 +173,16 @@ test('getUpdateGraceStatus allows 3 hours grace then enforces mandatory update',
     now: t0 + MANDATORY_UPDATE_GRACE_MS + 60 * 1000,
   });
   assert.equal(after3h1m.hasUpdate, true);
-  assert.equal(after3h1m.isMandatory, true);
-  assert.equal(after3h1m.remainingMs, 0);
+  assert.equal(after3h1m.isMandatory, false);
+
+  const after30Days = getUpdateGraceStatus({
+    remote,
+    installedCode: 100,
+    installedName: '1.0.0',
+    now: t0 + 30 * 24 * 60 * 60 * 1000,
+  });
+  assert.equal(after30Days.hasUpdate, true);
+  assert.equal(after30Days.isMandatory, false);
 
   // Verify pending update cache is persisted and clears cleanly
   assert.equal(loadPendingUpdateCache()?.versionName, '1.0.20');
