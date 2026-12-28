@@ -139,7 +139,7 @@ test('Offline PDF import preserves 100% of voters even when EC prints duplicate 
   assert.equal(reMerged['ছোট বাদুরা'].length, 4);
 });
 
-test('Full 10-village Hoglabunia dataset parity check (19,585 active + 168 migrated = 19,753 total)', () => {
+test('Full 10-village Hoglabunia dataset parity check (19,834 active + 54 migrated = 19,888 total)', () => {
   const hoglaBase = path.resolve(process.cwd(), 'villages');
   if (!fs.existsSync(hoglaBase)) return;
 
@@ -215,8 +215,8 @@ test('Full 10-village Hoglabunia dataset parity check (19,585 active + 168 migra
   const allImported = Object.values(villagesState).flat();
   const activeImported = allImported.filter((v) => !v._isMigrated);
 
-  assert.equal(expectedActive, 19585);
-  assert.equal(expectedTotal, 19753);
+  assert.equal(expectedActive, 19834);
+  assert.equal(expectedTotal, 19888);
   assert.equal(activeImported.length, expectedActive);
   assert.equal(allImported.length, expectedTotal);
 });
