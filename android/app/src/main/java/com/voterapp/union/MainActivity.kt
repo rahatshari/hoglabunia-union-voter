@@ -903,7 +903,7 @@ class MainActivity : AppCompatActivity() {
         for ((idx, mode) in attemptOrder.withIndex()) {
             var candidateSock: BluetoothSocket? = null
             try {
-                candidateSock = when (mode) {
+                val openedSock: BluetoothSocket = when (mode) {
                     "insecure" -> device.createInsecureRfcommSocketToServiceRecord(sppUuid)
                     "secure" -> device.createRfcommSocketToServiceRecord(sppUuid)
                     "insecure_ch1" -> {
@@ -920,10 +920,11 @@ class MainActivity : AppCompatActivity() {
                         )
                         m.invoke(device, 1) as BluetoothSocket
                     }
-                }
-                candidateSock.connect()
+                } ?: throw RuntimeException("BluetoothSocket returned null for mode '$mode'")
+                candidateSock = openedSock
+                openedSock.connect()
                 prefs.edit().putString(prefKey, mode).apply()
-                return candidateSock
+                return openedSock
             } catch (e: Exception) {
                 lastError = e
                 try {
