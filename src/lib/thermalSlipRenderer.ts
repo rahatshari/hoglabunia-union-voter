@@ -164,7 +164,8 @@ function getRenderableMediaSource(
   img: HTMLImageElement,
   colorMode: 'bw' | 'color',
   darkness: 'light' | 'normal' | 'dark',
-  isPortraitPhoto = false
+  isPortraitPhoto = false,
+  highRes = false
 ): CanvasImageSource {
   if (colorMode === 'color' || typeof document === 'undefined') {
     return img;
@@ -173,18 +174,24 @@ function getRenderableMediaSource(
   const h = img.naturalHeight || img.height;
   if (!w || !h) return img;
 
-  const cacheKey = `${img.src.slice(0, 180)}_${img.src.length}_${w}x${h}_${darkness}_${isPortraitPhoto ? 'p' : 's'}`;
+  const cacheKey = `${img.src.slice(0, 180)}_${img.src.length}_${w}x${h}_${darkness}_${
+    isPortraitPhoto ? 'p' : 's'
+  }_${highRes ? 'hd' : 'sd'}`;
   const cached = grayscaleImageCache.get(cacheKey);
   if (cached) return cached;
 
   try {
     const off = document.createElement('canvas');
-    const maxDim = 420;
+    const maxDim = highRes ? 1600 : 420;
     const scale = Math.min(1, maxDim / Math.max(w, h));
     off.width = Math.max(1, Math.round(w * scale));
     off.height = Math.max(1, Math.round(h * scale));
     const octx = off.getContext('2d');
     if (!octx) return img;
+    octx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in octx) {
+      octx.imageSmoothingQuality = 'high';
+    }
     octx.drawImage(img, 0, 0, off.width, off.height);
     const imgData = octx.getImageData(0, 0, off.width, off.height);
     const d = imgData.data;
@@ -409,19 +416,19 @@ export async function drawThermalSlipToCanvas(
   config: CandidateProfile,
   options?: ThermalSlipRenderOptions
 ): Promise<ThermalSlipMetrics> {
-  const pixelScale = Math.max(1, Math.min(4, options?.pixelScale ?? 1));
+  const pixelScale = Math.max(1, Math.min(6, options?.pixelScale ?? 1));
   const previewQuality = Boolean(options?.previewQuality);
   const cs = resolveSlipCustomSettings(config);
   const rollDots = cs.paperWidthMm === 80 ? 576 : 384; // 8 dots/mm printable area
   const baseScale = cs.paperWidthMm === 80 ? 1.32 : 1.0;
 
-  // Subtle ink tone for HD screen preview depending on darkness setting, pure black for printer
+  // Crisp ink tone for HD screen preview & Ultra-HD JPG export, pure black for printer
   const inkColor = previewQuality
     ? cs.thermalDarkness === 'light'
       ? '#334155'
       : cs.thermalDarkness === 'dark'
       ? '#000000'
-      : '#0f172a'
+      : '#050a14'
     : '#000000';
 
   const effectiveColorMode: 'bw' | 'color' = previewQuality ? cs.thermalColorMode : 'bw';
@@ -438,10 +445,10 @@ export async function drawThermalSlipToCanvas(
       ]);
 
   const candMediaSrc = candImg
-    ? getRenderableMediaSource(candImg, effectiveColorMode, cs.thermalDarkness, true)
+    ? getRenderableMediaSource(candImg, effectiveColorMode, cs.thermalDarkness, true, previewQuality)
     : undefined;
   const symMediaSrc = symImg
-    ? getRenderableMediaSource(symImg, effectiveColorMode, cs.thermalDarkness, false)
+    ? getRenderableMediaSource(symImg, effectiveColorMode, cs.thermalDarkness, false, previewQuality)
     : undefined;
 
   const padPx = Math.max(8, Math.round(cs.paddingMm * 8));

@@ -1,8 +1,7 @@
 /**
  * Cross-platform bridge for Android Native WebView (`window.AndroidNative`) + Standard Web APIs.
- * Ensures Voice Search (streaming + multi-alternatives), File Downloads (CSV/JSON/JPG/PNG),
- * Native JPG Image Share Sheet (WhatsApp & other apps), and External links work reliably
- * in both the Android APK and mobile/desktop browsers.
+ * Ensures Voice Search, File Downloads (CSV/JSON/JPG/PNG), Native JPG Image Share Sheet,
+ * and WhatsApp/External links work reliably in both the Android APK and mobile/desktop browsers.
  */
 
 export function getNativeBridge(): any {
@@ -139,24 +138,22 @@ export function saveDataUrlFileCrossPlatform(
 export type ImageShareOutcome = 'native' | 'web_share' | 'downloaded' | 'cancelled';
 
 /**
- * Shares a JPG/PNG image DataURL to WhatsApp and other apps:
+ * Shares ONLY the pure HD JPG photo (no extra caption text) to WhatsApp and other apps:
  * 1. Inside Android APK: uses `AndroidNative.shareBase64Image` (FileProvider + ACTION_SEND image/jpeg).
- * 2. On Mobile Chrome / Safari / Edge: uses Web Share API with `files: [File]`.
- * 3. On Desktop browsers without File Share API: saves the JPG directly so user can send it.
+ * 2. On Mobile Chrome / Safari / Edge: uses Web Share API with `files: [File]` only.
+ * 3. On Desktop browsers without File Share API: saves the HD JPG directly so user can send it.
  */
 export async function shareImageDataUrlCrossPlatform(
   dataUrl: string,
   fileName: string,
-  mimeType = 'image/jpeg',
-  title = 'ভোটার স্লিপ',
-  captionText = ''
+  mimeType = 'image/jpeg'
 ): Promise<ImageShareOutcome> {
   const native = getNativeBridge();
   if (native && typeof native.shareBase64Image === 'function') {
     try {
       const commaIdx = dataUrl.indexOf(',');
       const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-      const ok = Boolean(native.shareBase64Image(b64, fileName, mimeType, title, captionText));
+      const ok = Boolean(native.shareBase64Image(b64, fileName, mimeType, '', ''));
       if (ok) return 'native';
     } catch {
       // fall through to Web Share / download fallback
@@ -171,13 +168,8 @@ export async function shareImageDataUrlCrossPlatform(
     try {
       const blob = dataUrlToBlob(dataUrl, mimeType);
       const file = new File([blob], fileName, { type: mimeType });
-      const shareData: ShareData = {
-        files: [file],
-        title,
-        ...(captionText ? { text: captionText } : {}),
-      };
       if (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] })) {
-        await navigator.share(shareData);
+        await navigator.share({ files: [file] });
         return 'web_share';
       }
     } catch (err: any) {
@@ -192,296 +184,88 @@ export async function shareImageDataUrlCrossPlatform(
   return 'downloaded';
 }
 
-export interface VoiceInputCallbacks {
+export function startBengaliVoiceInput(callbacks: {
   onStart?: () => void;
-  onReady?: () => void;
-  onPartial?: (interimText: string) => void;
-  onVolume?: (level: number) => void;
-  onProcessing?: () => void;
-  onResult: (transcript: string, alternatives: string[]) => void;
-  onError?: (msg: string, cancelled?: boolean) => void;
+  onResult: (transcript: string) => void;
+  onError?: (msg: string) => void;
   onEnd?: () => void;
-}
-
-export interface VoiceInputController {
-  stop: () => void;
-  cancel: () => void;
-}
-
-function mapWebSpeechErrorToBengali(errorCode: string): { message: string; cancelled: boolean } {
-  switch (errorCode) {
-    case 'aborted':
-      return { message: 'ভয়েস সার্চ বাতিল করা হয়েছে', cancelled: true };
-    case 'no-speech':
-      return {
-        message: 'কোনো কথা শোনা যায়নি — মাইকের কাছে স্পষ্ট করে আবার বলুন',
-        cancelled: false,
-      };
-    case 'not-allowed':
-    case 'service-not-allowed':
-      return {
-        message: 'মাইক্রোফোন অনুমতি বন্ধ আছে — ব্রাউজার/অ্যাপ সেটিংস থেকে Allow করুন',
-        cancelled: false,
-      };
-    case 'audio-capture':
-      return {
-        message: 'ডিভাইসে মাইক্রোফোন পাওয়া যায়নি বা অন্য অ্যাপে ব্যবহৃত হচ্ছে',
-        cancelled: false,
-      };
-    case 'network':
-      return {
-        message: 'ভয়েস সার্চের জন্য ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন',
-        cancelled: false,
-      };
-    default:
-      return {
-        message: 'ভয়েস বুঝতে সমস্যা হয়েছে, মাইকের কাছে স্পষ্ট করে আবার চেষ্টা করুন',
-        cancelled: false,
-      };
-  }
-}
-
-export function startBengaliVoiceInput(callbacks: VoiceInputCallbacks): VoiceInputController {
-  const noopController: VoiceInputController = { stop: () => {}, cancel: () => {} };
-  if (typeof window === 'undefined') return noopController;
+}): void {
+  if (typeof window === 'undefined') return;
 
   // 1. Prefer Android Native Speech Recognizer inside Android APK WebView
   const native = getNativeBridge();
   if (native && typeof native.startVoiceRecognition === 'function') {
-    let finished = false;
-    let lastPartial = '';
-
     const cleanup = () => {
-      window.removeEventListener('voter_native_voice_ready', onNativeReady);
-      window.removeEventListener('voter_native_voice_rms', onNativeRms);
-      window.removeEventListener('voter_native_voice_partial', onNativePartial);
-      window.removeEventListener('voter_native_voice_processing', onNativeProcessing);
       window.removeEventListener('voter_native_voice_result', onNativeResult);
       window.removeEventListener('voter_native_voice_error', onNativeError);
     };
-
-    const onNativeReady = () => {
-      if (finished) return;
-      callbacks.onReady?.();
-    };
-    const onNativeRms = (e: Event) => {
-      if (finished) return;
-      const lvl = Number((e as CustomEvent)?.detail?.level ?? 0);
-      if (Number.isFinite(lvl)) callbacks.onVolume?.(Math.max(0, Math.min(1, lvl)));
-    };
-    const onNativePartial = (e: Event) => {
-      if (finished) return;
-      const txt = String((e as CustomEvent)?.detail?.text || '').trim();
-      if (txt) {
-        lastPartial = txt;
-        callbacks.onPartial?.(txt);
-      }
-    };
-    const onNativeProcessing = () => {
-      if (finished) return;
-      callbacks.onProcessing?.();
-    };
     const onNativeResult = (e: Event) => {
-      if (finished) return;
-      finished = true;
       cleanup();
-      const detail = (e as CustomEvent)?.detail || {};
-      const rawAlts: string[] = Array.isArray(detail.alternatives)
-        ? detail.alternatives.map((s: any) => String(s || '').trim()).filter(Boolean)
-        : [];
-      const text = String(detail.text || rawAlts[0] || lastPartial || '').trim();
-      const alts = text
-        ? [text, ...rawAlts.filter((a) => a !== text)].slice(0, 5)
-        : rawAlts.slice(0, 5);
-      callbacks.onEnd?.();
-      if (text) {
-        callbacks.onResult(text, alts);
-      } else {
-        callbacks.onError?.('কোনো কথা শোনা যায়নি, আবার চেষ্টা করুন', false);
-      }
+      const text = String((e as CustomEvent)?.detail?.text || '').trim();
+      if (callbacks.onEnd) callbacks.onEnd();
+      if (text) callbacks.onResult(text);
     };
     const onNativeError = (e: Event) => {
-      if (finished) return;
-      finished = true;
       cleanup();
-      const detail = (e as CustomEvent)?.detail || {};
-      const cancelled = Boolean(detail.cancelled);
-      // If user already spoke partial words before timeout, deliver them seamlessly instead of failing!
-      if (!cancelled && lastPartial) {
-        callbacks.onEnd?.();
-        callbacks.onResult(lastPartial, [lastPartial]);
-        return;
-      }
-      callbacks.onEnd?.();
-      const msg = String(detail.message || 'ভয়েস বুঝতে সমস্যা হয়েছে, আবার চেষ্টা করুন');
-      callbacks.onError?.(msg, cancelled);
+      if (callbacks.onEnd) callbacks.onEnd();
+      const msg = String(
+        (e as CustomEvent)?.detail?.message || 'ভয়েস বুঝতে সমস্যা হয়েছে, আবার চেষ্টা করুন'
+      );
+      if (callbacks.onError) callbacks.onError(msg);
     };
 
-    window.addEventListener('voter_native_voice_ready', onNativeReady);
-    window.addEventListener('voter_native_voice_rms', onNativeRms);
-    window.addEventListener('voter_native_voice_partial', onNativePartial);
-    window.addEventListener('voter_native_voice_processing', onNativeProcessing);
-    window.addEventListener('voter_native_voice_result', onNativeResult);
-    window.addEventListener('voter_native_voice_error', onNativeError);
+    window.addEventListener('voter_native_voice_result', onNativeResult, { once: true });
+    window.addEventListener('voter_native_voice_error', onNativeError, { once: true });
 
     try {
-      callbacks.onStart?.();
+      if (callbacks.onStart) callbacks.onStart();
       native.startVoiceRecognition('bn-BD');
-      return {
-        stop: () => {
-          try {
-            if (typeof native.stopVoiceRecognition === 'function') {
-              native.stopVoiceRecognition();
-            }
-          } catch {}
-        },
-        cancel: () => {
-          if (finished) return;
-          finished = true;
-          cleanup();
-          try {
-            if (typeof native.cancelVoiceRecognition === 'function') {
-              native.cancelVoiceRecognition();
-            }
-          } catch {}
-          callbacks.onEnd?.();
-        },
-      };
+      return;
     } catch {
-      finished = true;
       cleanup();
-      callbacks.onEnd?.();
+      if (callbacks.onEnd) callbacks.onEnd();
     }
   }
 
-  // 2. Standard Web Speech API (Chrome / Edge / Mobile Web) with Live Interim Words + Top 5 Alternatives
+  // 2. Standard Web Speech API (Chrome / Edge / Mobile Web)
   const SpeechRecognition =
     (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
   if (!SpeechRecognition) {
-    callbacks.onError?.(
-      'এই ব্রাউজারে ভয়েস সার্চ সাপোর্ট নেই (Chrome বা Android অ্যাপ ব্যবহার করুন)',
-      false
-    );
-    return noopController;
+    if (callbacks.onError) {
+      callbacks.onError('এই ব্রাউজারে ভয়েস সার্চ সাপোর্ট নেই (Chrome বা Android অ্যাপ ব্যবহার করুন)');
+    }
+    return;
   }
 
   try {
     const recognition = new SpeechRecognition();
     recognition.lang = 'bn-BD';
-    recognition.interimResults = true;
-    recognition.continuous = false;
-    recognition.maxAlternatives = 5;
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
 
-    let finished = false;
-    let cancelledByUser = false;
-    let latestInterim = '';
-    let finalAlternatives: string[] = [];
-
-    const finishWithResult = (alts: string[]) => {
-      if (finished) return;
-      finished = true;
-      callbacks.onEnd?.();
-      const cleaned = alts.map((s) => s.trim()).filter(Boolean);
-      const unique = Array.from(new Set(cleaned)).slice(0, 5);
-      if (unique.length > 0) {
-        callbacks.onResult(unique[0], unique);
-      } else if (!cancelledByUser) {
-        callbacks.onError?.('কোনো কথা শোনা যায়নি — মাইকের কাছে স্পষ্ট করে আবার বলুন', false);
-      }
-    };
-
-    callbacks.onStart?.();
-
-    recognition.onaudiostart = () => {
-      if (!finished) callbacks.onReady?.();
-    };
-
-    recognition.onspeechend = () => {
-      if (!finished) callbacks.onProcessing?.();
-    };
+    if (callbacks.onStart) callbacks.onStart();
 
     recognition.onresult = (event: any) => {
-      if (finished) return;
-      let interimBuf = '';
-      let foundFinal = false;
-      const alts: string[] = [];
-
-      for (let i = event.resultIndex || 0; i < (event.results?.length || 0); i++) {
-        const res = event.results[i];
-        if (!res) continue;
-        if (res.isFinal) {
-          foundFinal = true;
-          for (let j = 0; j < res.length; j++) {
-            const t = String(res[j]?.transcript || '').trim();
-            if (t && !alts.includes(t)) alts.push(t);
-          }
-        } else {
-          const t = String(res[0]?.transcript || '').trim();
-          if (t) interimBuf = interimBuf ? `${interimBuf} ${t}` : t;
-        }
-      }
-
-      if (interimBuf) {
-        latestInterim = interimBuf;
-        callbacks.onPartial?.(interimBuf);
-      }
-
-      if (foundFinal && alts.length > 0) {
-        finalAlternatives = alts;
-        finishWithResult(alts);
+      const transcript = String(event.results?.[0]?.[0]?.transcript || '').trim();
+      if (callbacks.onEnd) callbacks.onEnd();
+      if (transcript) {
+        callbacks.onResult(transcript);
       }
     };
-
-    recognition.onerror = (event: any) => {
-      if (finished) return;
-      const errCode = String(event?.error || '');
-      const mapped = mapWebSpeechErrorToBengali(errCode);
-      if (!cancelledByUser && !mapped.cancelled && latestInterim) {
-        finishWithResult([latestInterim]);
-        return;
+    recognition.onerror = () => {
+      if (callbacks.onEnd) callbacks.onEnd();
+      if (callbacks.onError) {
+        callbacks.onError('ভয়েস বুঝতে সমস্যা হয়েছে, মাইক্রোফোন অনুমতি দিয়ে আবার চেষ্টা করুন');
       }
-      finished = true;
-      callbacks.onEnd?.();
-      callbacks.onError?.(mapped.message, cancelledByUser || mapped.cancelled);
     };
-
     recognition.onend = () => {
-      if (finished) return;
-      if (finalAlternatives.length > 0) {
-        finishWithResult(finalAlternatives);
-      } else if (!cancelledByUser && latestInterim) {
-        finishWithResult([latestInterim]);
-      } else {
-        finished = true;
-        callbacks.onEnd?.();
-        if (!cancelledByUser) {
-          callbacks.onError?.('কোনো কথা শোনা যায়নি — আবার চেষ্টা করুন', false);
-        }
-      }
+      if (callbacks.onEnd) callbacks.onEnd();
     };
-
     recognition.start();
-
-    return {
-      stop: () => {
-        try {
-          recognition.stop();
-        } catch {}
-      },
-      cancel: () => {
-        cancelledByUser = true;
-        if (!finished) {
-          finished = true;
-          try {
-            recognition.abort();
-          } catch {}
-          callbacks.onEnd?.();
-        }
-      },
-    };
   } catch {
-    callbacks.onEnd?.();
-    callbacks.onError?.('ভয়েস সার্চ চালু করা যায়নি', false);
-    return noopController;
+    if (callbacks.onEnd) callbacks.onEnd();
+    if (callbacks.onError) {
+      callbacks.onError('ভয়েস সার্চ চালু করা যায়নি');
+    }
   }
 }

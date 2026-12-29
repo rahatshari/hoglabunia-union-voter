@@ -868,10 +868,14 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
   const renderCurrentSlipAsJpeg = async (): Promise<{
     dataUrl: string;
     fileName: string;
-    title: string;
-    caption: string;
   }> => {
     flushPendingCandidateSave();
+    try {
+      if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+        await (document as any).fonts.ready;
+      }
+    } catch {}
+
     const rawCanvas = document.createElement('canvas');
     const effectiveCand: CandidateProfile =
       activePrintOption === 'normal'
@@ -884,59 +888,67 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
           }
         : candidate;
 
+    const effectiveCs = resolveSlipCustomSettings(effectiveCand);
+    // Ultra-HD supersampling (~1920px–3000px long edge) so Bengali text, candidate photo & তালা symbol
+    // stay crystal-clear and enable WhatsApp HD photo quality without any blur!
+    const exportScale =
+      effectiveCs.orientation === 'landscape'
+        ? effectiveCs.paperWidthMm === 80
+          ? 2.6
+          : 3.5
+        : effectiveCs.paperWidthMm === 80
+        ? 3.8
+        : 5;
+
     await drawThermalSlipToCanvas(rawCanvas, voterData, effectiveCand, {
-      pixelScale: 3,
+      pixelScale: exportScale,
       previewQuality: true,
     });
 
     // Composite onto a solid pure-white padded canvas so JPEG has zero black alpha artifacts
-    // and looks crisp even inside WhatsApp dark mode chats
-    const pad = 24;
+    // and crisp edges on both light & dark chat themes
+    const pad = Math.round(28 * Math.min(2, exportScale / 2));
     const jpgCanvas = document.createElement('canvas');
     jpgCanvas.width = Math.max(1, rawCanvas.width) + pad * 2;
     jpgCanvas.height = Math.max(1, rawCanvas.height) + pad * 2;
     const jctx = jpgCanvas.getContext('2d');
     if (jctx) {
+      jctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in jctx) {
+        jctx.imageSmoothingQuality = 'high';
+      }
       jctx.fillStyle = '#FFFFFF';
       jctx.fillRect(0, 0, jpgCanvas.width, jpgCanvas.height);
       jctx.drawImage(rawCanvas, pad, pad);
     }
 
-    const dataUrl = jpgCanvas.toDataURL('image/jpeg', 0.94);
-    const safeSerial = String(voterData.serialNo || 'card').replace(/[^\u0980-\u09FFa-zA-Z0-9_-]/g, '');
+    const dataUrl = jpgCanvas.toDataURL('image/jpeg', 0.99);
+    const safeSerial = String(voterData.serialNo || 'card').replace(
+      /[^\u0980-\u09FFa-zA-Z0-9_-]/g,
+      ''
+    );
     const safeName = String(voterData.name || '')
       .trim()
       .replace(/[^\u0980-\u09FFa-zA-Z0-9]+/g, '_')
       .slice(0, 28);
     const fileName = `voter_slip_${safeSerial || 'card'}${safeName ? `_${safeName}` : ''}.jpg`;
-    const title = `ভোটার স্লিপ — ${voterData.name || 'ভোটার'}`;
-    const areaTxt = voterData.villageName || effectiveCand.voterArea || '';
-    const caption = `ভোটার স্লিপ: ${voterData.name || '-'} (ক্রমিক: ${voterData.serialNo || '-'}${
-      areaTxt ? `, এলাকা: ${areaTxt}` : ''
-    })`;
 
-    return { dataUrl, fileName, title, caption };
+    return { dataUrl, fileName };
   };
 
   const handleShareImage = async () => {
     if (isSharingImage) return;
     setIsSharingImage(true);
     try {
-      const { dataUrl, fileName, title, caption } = await renderCurrentSlipAsJpeg();
+      const { dataUrl, fileName } = await renderCurrentSlipAsJpeg();
       const { shareImageDataUrlCrossPlatform } = await import('../lib/nativeBridge');
-      const outcome = await shareImageDataUrlCrossPlatform(
-        dataUrl,
-        fileName,
-        'image/jpeg',
-        title,
-        caption
-      );
+      const outcome = await shareImageDataUrlCrossPlatform(dataUrl, fileName, 'image/jpeg');
       if (outcome === 'native') {
-        showNotice('📤 হোয়াটসঅ্যাপ বা অন্য অ্যাপ বেছে নিয়ে JPG স্লিপ শেয়ার করুন!');
+        showNotice('📤 হোয়াটসঅ্যাপ বা অন্য অ্যাপ বেছে নিয়ে এইচডি JPG স্লিপ শেয়ার করুন!');
       } else if (outcome === 'web_share') {
-        showNotice('✅ ভোটার স্লিপ (JPG ফটো) সফলভাবে শেয়ার হয়েছে!');
+        showNotice('✅ এইচডি ভোটার স্লিপ (JPG ফটো) সফলভাবে শেয়ার হয়েছে!');
       } else if (outcome === 'downloaded') {
-        showNotice('📥 JPG ফটো সেভ হয়েছে — এখন হোয়াটসঅ্যাপ বা অন্য অ্যাপে পাঠাতে পারবেন!');
+        showNotice('📥 এইচডি JPG ফটো সেভ হয়েছে — এখন হোয়াটসঅ্যাপ বা অন্য অ্যাপে পাঠাতে পারবেন!');
       }
     } catch {
       showNotice('⚠️ স্লিপ ফটো শেয়ার করা যায়নি, আবার চেষ্টা করুন।');

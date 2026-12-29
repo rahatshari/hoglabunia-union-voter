@@ -45,8 +45,6 @@ import {
   toggleFavoriteVillage,
 } from '../lib/favoriteVillagesStore';
 import { getVoterUniqueKey } from '../lib/voterSlipUtils';
-import { RankedVoiceCandidate, rankVoiceAlternatives } from '../lib/voiceSearchUtils';
-import { VoiceSearchModal } from './VoiceSearchModal';
 
 interface HomeScreenProps {
   userEmail: string | null;
@@ -60,12 +58,9 @@ interface HomeScreenProps {
     searchField?: SearchFieldMode;
     query?: string;
     omni?: string;
-    gender?: string;
-    villageName?: string;
     ageGroup?: AgeGroupFilter;
     campaignFilter?: CampaignStatusFilter;
     fullList?: boolean;
-    voiceCandidates?: RankedVoiceCandidate[];
   }) => void;
   onOpenSavedHub?: () => void;
   onOpenAnalytics: (villageName?: string) => void;
@@ -294,37 +289,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   };
 
   const handleVoiceSearch = () => {
-    setIsListening(true);
-  };
-
-  const handleVoiceResult = (primary: string, alternatives: string[]) => {
-    const allAccessibleVoters = Object.values(villagesData).flat();
-    const villageNames = Object.keys(villagesData);
-    const { best, candidates } = rankVoiceAlternatives(
-      alternatives.length > 0 ? alternatives : [primary],
-      {
-        voters: allAccessibleVoters,
-        villagesData,
-        defaultField: quickField,
-        villageNames,
-      }
-    );
-
-    setQuickField(best.field);
-    setQuickQuery(best.query);
-
-    if (showToast && best.query) {
-      const countTxt =
-        best.matchCount > 0 ? ` (${convertToBengaliNumbers(best.matchCount)} জন)` : '';
-      showToast(`🎙️ ${best.summaryHint}${countTxt}`);
-    }
-
-    onOpenGlobalSearch({
-      searchField: best.field,
-      query: best.query,
-      villageName: best.villageName,
-      gender: best.gender || '',
-      voiceCandidates: candidates.length > 1 ? candidates : [],
+    import('../lib/nativeBridge').then(({ startBengaliVoiceInput }) => {
+      startBengaliVoiceInput({
+        onStart: () => setIsListening(true),
+        onEnd: () => setIsListening(false),
+        onResult: (transcript) => {
+          setQuickQuery(transcript);
+          onOpenGlobalSearch({ searchField: quickField, query: transcript });
+        },
+        onError: (msg) => {
+          setIsListening(false);
+          if (showToast) showToast(msg);
+        },
+      });
     });
   };
 
@@ -452,9 +429,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition cursor-pointer ${
               isListening
                 ? 'bg-[var(--md-error)] text-[var(--md-on-error)] animate-pulse'
-                : 'bg-[var(--md-primary-container)]/70 hover:bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]'
+                : 'hover:bg-[var(--md-surface-container-highest)] text-[var(--md-on-surface-variant)]'
             }`}
-            title="স্মার্ট বাংলা ভয়েস সার্চ"
+            title="বাংলা ভয়েস সার্চ"
           >
             {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
@@ -815,14 +792,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         )}
       </section>
-
-      <VoiceSearchModal
-        isOpen={isListening}
-        activeField={quickField}
-        scopeLabel="সকল গ্রাম"
-        onClose={() => setIsListening(false)}
-        onResult={handleVoiceResult}
-      />
     </div>
   );
 };
