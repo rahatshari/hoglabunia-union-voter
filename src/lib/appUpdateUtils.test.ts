@@ -200,6 +200,77 @@ test('formatRemainingGraceBengali and formatBytesBengali render clear Bengali la
   assert.equal(formatBytesBengali(5 * 1024 * 1024), '৫.০ MB');
 });
 
+test('getUpdateGraceStatus enforces mandatory lock only when mandatoryUpdateEnabled is true and selected hours expire', () => {
+  clearUpdateGraceRecord();
+  const remote = {
+    versionCode: 121,
+    versionName: '1.0.21',
+    apkUrl: 'https://gh.test/v1.0.21.apk',
+    releaseNotes: 'Security update',
+  };
+
+  const t0 = 1_750_000_000_000;
+  // Admin sets 6-hour mandatory update window
+  const beforeExpiry = getUpdateGraceStatus({
+    remote,
+    installedCode: 100,
+    installedName: '1.0.0',
+    mandatoryUpdateEnabled: true,
+    mandatoryUpdateHours: 6,
+    now: t0 + 5 * 60 * 60 * 1000,
+  });
+  // First call records t0+5h as firstDetectedAt
+  assert.equal(beforeExpiry.isMandatory, false);
+  assert.equal(beforeExpiry.remainingMs, 6 * 60 * 60 * 1000);
+
+  // 4 hours after detection: 2 hours left -> not locked yet
+  const twoHoursLeft = getUpdateGraceStatus({
+    remote,
+    installedCode: 100,
+    installedName: '1.0.0',
+    mandatoryUpdateEnabled: true,
+    mandatoryUpdateHours: 6,
+    now: t0 + 9 * 60 * 60 * 1000,
+  });
+  assert.equal(twoHoursLeft.isMandatory, false);
+  assert.equal(twoHoursLeft.remainingMs, 2 * 60 * 60 * 1000);
+
+  // 6 hours after detection: expired -> locked!
+  const expired = getUpdateGraceStatus({
+    remote,
+    installedCode: 100,
+    installedName: '1.0.0',
+    mandatoryUpdateEnabled: true,
+    mandatoryUpdateHours: 6,
+    now: t0 + 11 * 60 * 60 * 1000,
+  });
+  assert.equal(expired.isMandatory, true);
+  assert.equal(expired.remainingMs, 0);
+
+  // Admin turns mandatoryUpdateEnabled OFF -> immediately unlocked!
+  const disabledByAdmin = getUpdateGraceStatus({
+    remote,
+    installedCode: 100,
+    installedName: '1.0.0',
+    mandatoryUpdateEnabled: false,
+    mandatoryUpdateHours: 6,
+    now: t0 + 11 * 60 * 60 * 1000,
+  });
+  assert.equal(disabledByAdmin.isMandatory, false);
+
+  // Admin sets 0 hours (সাথে সাথে লক) -> locks immediately
+  const immediateLock = getUpdateGraceStatus({
+    remote,
+    installedCode: 100,
+    installedName: '1.0.0',
+    mandatoryUpdateEnabled: true,
+    mandatoryUpdateHours: 0,
+    now: t0 + 5 * 60 * 60 * 1000,
+  });
+  assert.equal(immediateLock.isMandatory, true);
+  clearUpdateGraceRecord();
+});
+
 
 test('normalizeApkDownloadUrl converts Google Drive and Dropbox share links into direct binary download URLs', async () => {
   const { normalizeApkDownloadUrl } = await import('./appUpdateUtils');

@@ -14,6 +14,7 @@ import {
   Mic,
   MicOff,
   Palette,
+  Pin,
   Printer,
   RefreshCw,
   Search,
@@ -37,6 +38,12 @@ import {
   resolveVillageWardNo,
 } from '../lib/bengaliUtils';
 import { scoreBengaliFuzzyMatch } from '../lib/bengaliSearchUtils';
+import {
+  FAVORITE_VILLAGES_EVENT,
+  loadFavoriteVillages,
+  sortWithFavoriteVillagesFirst,
+  toggleFavoriteVillage,
+} from '../lib/favoriteVillagesStore';
 import { getVoterUniqueKey } from '../lib/voterSlipUtils';
 
 interface HomeScreenProps {
@@ -110,8 +117,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [isListening, setIsListening] = useState(false);
   const [villageFilter, setVillageFilter] = useState('');
   const [sortVillagesByCount, setSortVillagesByCount] = useState(false);
+  const [favoriteVillages, setFavoriteVillages] = useState<string[]>(() =>
+    loadFavoriteVillages()
+  );
 
   const disabledSet = useMemo(() => new Set(disabledVillages), [disabledVillages]);
+  const favoriteSet = useMemo(() => new Set(favoriteVillages), [favoriteVillages]);
+
+  useEffect(() => {
+    const syncFavs = () => setFavoriteVillages(loadFavoriteVillages());
+    window.addEventListener(FAVORITE_VILLAGES_EVENT, syncFavs);
+    return () => window.removeEventListener(FAVORITE_VILLAGES_EVENT, syncFavs);
+  }, []);
+
+  const handleTogglePinVillage = (e: React.MouseEvent, villageName: string) => {
+    e.stopPropagation();
+    const res = toggleFavoriteVillage(villageName);
+    setFavoriteVillages(res.favorites);
+    if (showToast) {
+      showToast(
+        res.isFavorite
+          ? `📌 "${villageName}" ফেভারিট হিসেবে সবসময় টপে পিন করা হয়েছে!`
+          : `"${villageName}" গ্রামের পিন সরানো হয়েছে।`
+      );
+    }
+  };
 
   useEffect(() => {
     try {
@@ -173,6 +203,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const items = names.map((village) => {
       const isDisabledForUsers = disabledSet.has(village);
       const isLocked = isDisabledForUsers && !isAdmin;
+      const isPinned = favoriteSet.has(village);
       const voters = isLocked ? [] : directorySource[village] || [];
 
       let activeCount = 0;
@@ -200,6 +231,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       return {
         village,
         wardNo,
+        isPinned,
         isDisabledForUsers,
         isLocked,
         activeCount,
@@ -223,11 +255,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         })
       : items;
 
-    if (sortVillagesByCount) {
-      return [...filtered].sort((a, b) => b.activeCount - a.activeCount);
-    }
-    return filtered;
-  }, [directorySource, disabledSet, isAdmin, annotationsMap, villageFilter, sortVillagesByCount]);
+    const baseSorted = sortVillagesByCount
+      ? [...filtered].sort((a, b) => b.activeCount - a.activeCount)
+      : filtered;
+
+    // Pinned / Favorite villages ALWAYS stay at the top!
+    return sortWithFavoriteVillagesFirst(
+      baseSorted,
+      (item) => item.village,
+      favoriteVillages,
+      !sortVillagesByCount
+    );
+  }, [
+    directorySource,
+    disabledSet,
+    favoriteSet,
+    favoriteVillages,
+    isAdmin,
+    annotationsMap,
+    villageFilter,
+    sortVillagesByCount,
+  ]);
 
   const activeFieldMeta =
     HOME_SEARCH_FIELDS.find((f) => f.id === quickField) || HOME_SEARCH_FIELDS[0];
@@ -614,18 +662,37 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <div
                   key={item.village}
                   onClick={() => onSelectVillage(item.village)}
-                  className="m3-card-elevated p-4 hover:border-[var(--md-primary)] active:scale-[0.99] transition cursor-pointer flex flex-col justify-between gap-3 group"
+                  className={`m3-card-elevated p-4 hover:border-[var(--md-primary)] active:scale-[0.99] transition cursor-pointer flex flex-col justify-between gap-3 group ${
+                    item.isPinned
+                      ? 'ring-2 ring-amber-400/80 border-amber-400/70'
+                      : ''
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-2xl m3-tonal-container flex items-center justify-center font-black text-sm shrink-0 group-hover:scale-105 transition-transform">
-                        {convertToBengaliNumbers(idx + 1)}
+                      <div
+                        className={`w-11 h-11 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 group-hover:scale-105 transition-transform ${
+                          item.isPinned
+                            ? 'bg-amber-400/20 text-amber-700 border border-amber-400/50'
+                            : 'm3-tonal-container'
+                        }`}
+                      >
+                        {item.isPinned ? (
+                          <Pin className="w-4.5 h-4.5 fill-current -rotate-45" />
+                        ) : (
+                          convertToBengaliNumbers(idx + 1)
+                        )}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <h3 className="font-extrabold text-base leading-snug truncate group-hover:text-[var(--md-primary)] transition-colors">
                             {item.village}
                           </h3>
+                          {item.isPinned && (
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-800 border border-amber-400/40 shrink-0">
+                              📌 ফেভারিট
+                            </span>
+                          )}
                           {item.wardNo && (
                             <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full m3-secondary-container shrink-0">
                               ওয়ার্ড {item.wardNo}
@@ -651,6 +718,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => handleTogglePinVillage(e, item.village)}
+                        aria-label={`${item.village} পিন বা ফেভারিট করুন`}
+                        title={
+                          item.isPinned
+                            ? 'পিন / ফেভারিট থেকে সরান'
+                            : 'এই গ্রামটি সবসময় টপে পিন (ফেভারিট) করে রাখুন'
+                        }
+                        className={`w-8 h-8 rounded-full inline-flex items-center justify-center transition cursor-pointer active:scale-90 ${
+                          item.isPinned
+                            ? 'bg-amber-400/25 text-amber-700 border border-amber-400/60'
+                            : 'bg-[var(--md-surface-container-high)] hover:bg-amber-400/20 text-[var(--md-on-surface-variant)] hover:text-amber-700'
+                        }`}
+                      >
+                        <Pin
+                          className={`w-3.5 h-3.5 -rotate-45 ${
+                            item.isPinned ? 'fill-current' : ''
+                          }`}
+                        />
+                      </button>
+
                       <div className="text-right">
                         <span className="block font-black text-base sm:text-lg text-[var(--md-primary)] leading-none">
                           {convertToBengaliNumbers(item.activeCount)}

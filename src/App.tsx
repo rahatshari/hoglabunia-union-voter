@@ -38,15 +38,19 @@ import { VillageMenuOption } from './components/VillageDropdownMenu';
 import {
   DEFAULT_APP_CONFIG,
   clientEndSession,
+  clientExitAppVisit,
   clientHeartbeat,
   clientRegisterSession,
+  clientStartOrResumeVisit,
   loadStoredAdminEmails,
   loadStoredAppConfig,
 } from './lib/clientAdminStore';
 import {
   cloudEndSession,
+  cloudExitAppVisit,
   cloudHeartbeat,
   cloudRegisterSession,
+  cloudStartOrResumeVisit,
   computeEffectiveUserAccess,
   getCloudAdminEmails,
   listenForSessionTermination,
@@ -55,6 +59,11 @@ import {
   subscribeSharedVoterAnnotations,
 } from './lib/cloudStore';
 import { isEmailAdmin } from './lib/adminUtils';
+import {
+  FAVORITE_VILLAGES_EVENT,
+  loadFavoriteVillages,
+  sortWithFavoriteVillagesFirst,
+} from './lib/favoriteVillagesStore';
 import { hasValidVillagesData } from './lib/offlineVoterCache';
 import {
   loadCachedCloudVillages,
@@ -127,11 +136,14 @@ export const App: React.FC = () => {
   );
   const [isThemeSheetOpen, setIsThemeSheetOpen] = useState(false);
 
-  // Campaign Annotations & Slip Queue State
+  // Campaign Annotations, Slip Queue & Pinned/Favorite Villages State
   const [annotationsMap, setAnnotationsMap] = useState<Record<string, VoterAnnotation>>(() =>
     loadVoterAnnotations()
   );
   const [slipQueue, setSlipQueue] = useState<Voter[]>(() => getSlipQueue());
+  const [favoriteVillages, setFavoriteVillages] = useState<string[]>(() =>
+    loadFavoriteVillages()
+  );
 
   // Original PDF Page Viewer & Voter Detail Sheet State
   const [pdfViewerVoter, setPdfViewerVoter] = useState<Voter | null>(null);
@@ -245,11 +257,14 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const refreshFavs = () => setFavoriteVillages(loadFavoriteVillages());
     window.addEventListener('voter_tracker_updated', refreshAnnotations);
     window.addEventListener('slip-queue-updated', refreshSlipQueue);
+    window.addEventListener(FAVORITE_VILLAGES_EVENT, refreshFavs);
     return () => {
       window.removeEventListener('voter_tracker_updated', refreshAnnotations);
       window.removeEventListener('slip-queue-updated', refreshSlipQueue);
+      window.removeEventListener(FAVORITE_VILLAGES_EVENT, refreshFavs);
     };
   }, [refreshAnnotations, refreshSlipQueue]);
 
@@ -356,17 +371,22 @@ export const App: React.FC = () => {
   }, [accessibleVillagesData, activeVillageKey]);
 
   const villageMenuOptions: VillageMenuOption[] = useMemo(() => {
-    const names = Object.keys(accessibleVillagesData);
+    const sortedNames = sortWithFavoriteVillagesFirst(
+      Object.keys(accessibleVillagesData),
+      (v) => v,
+      favoriteVillages
+    );
+    const favSet = new Set(favoriteVillages);
     let totalActive = 0;
-    const items = names.map((vn) => {
+    const items = sortedNames.map((vn) => {
       const count = (accessibleVillagesData[vn] || []).filter((v) =>
         v._isMigrated !== undefined ? !v._isMigrated : !isMigrated(v)
       ).length;
       totalActive += count;
-      return { key: vn, label: vn, count };
+      return { key: vn, label: vn, count, isFavorite: favSet.has(vn) };
     });
     return [{ key: 'all', label: 'সকল গ্রাম (ইউনিয়ন)', count: totalActive }, ...items];
-  }, [accessibleVillagesData]);
+  }, [accessibleVillagesData, favoriteVillages]);
 
   const allAccessibleVotersFlat = useMemo(
     () => Object.values(accessibleVillagesData).flat(),
@@ -766,6 +786,9 @@ export const App: React.FC = () => {
           }
 
           sessionIntervalRef.current = setInterval(async () => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+              return;
+            }
             const currentSid = safeLocalGet('voter_device_session_id');
             if (!currentSid || !effectiveUser.email) return;
 
@@ -867,6 +890,61 @@ export const App: React.FC = () => {
       if (sessionIntervalRef.current) clearInterval(sessionIntervalRef.current);
     };
   }, [loadVillages, isLoggingOut]);
+
+  // Real-Time App Foreground Entry & Background Exit Tracking (exact কখন ঢুকেছে / কখন বের হয়েছে / কতক্ষণ ছিল)
+  useEffect(() => {
+    const email = currentUser?.email;
+    if (!email) return;
+
+    const resolveDeviceLabel = () => {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      if (/Android/i.test(ua)) return 'Android Mobile';
+      if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS Device';
+      if (/Windows/i.test(ua)) return 'Windows PC';
+      if (/Macintosh/i.test(ua)) return 'Mac Computer';
+      return 'Mobile Web';
+    };
+
+    const handleAppExit = () => {
+      const sid = safeLocalGet('voter_device_session_id');
+      if (!sid || isLoggingOut) return;
+      clientExitAppVisit(sid, email);
+      void cloudExitAppVisit(sid, email);
+    };
+
+    const handleAppEnter = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const sid = safeLocalGet('voter_device_session_id');
+      if (!sid || isLoggingOut) return;
+      const devLabel = resolveDeviceLabel();
+      clientStartOrResumeVisit(sid, email, devLabel);
+      if (navigator.onLine) {
+        void cloudStartOrResumeVisit(sid, email, devLabel);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleAppExit();
+      } else if (document.visibilityState === 'visible') {
+        handleAppEnter();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', handleAppExit);
+    window.addEventListener('beforeunload', handleAppExit);
+    window.addEventListener('voter_app_background', handleAppExit);
+    window.addEventListener('voter_app_foreground', handleAppEnter);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', handleAppExit);
+      window.removeEventListener('beforeunload', handleAppExit);
+      window.removeEventListener('voter_app_background', handleAppExit);
+      window.removeEventListener('voter_app_foreground', handleAppEnter);
+    };
+  }, [currentUser?.email, isLoggingOut]);
 
   // Android Hardware Back & Browser History Handler
   useEffect(() => {
@@ -1157,7 +1235,11 @@ export const App: React.FC = () => {
   if (!currentUser) {
     return (
       <>
-        <AppUpdateBanner globalAutoUpdateEnabled={appConfig.autoUpdateEnabled !== false} />
+        <AppUpdateBanner
+          globalAutoUpdateEnabled={appConfig.autoUpdateEnabled !== false}
+          mandatoryUpdateEnabled={Boolean(appConfig.mandatoryUpdateEnabled)}
+          mandatoryUpdateHours={appConfig.mandatoryUpdateHours ?? 3}
+        />
         <LoginScreen
           initialMessage={loginAlert}
           onLoginSuccess={async (email) => {
@@ -1246,8 +1328,17 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen w-full m3-surface flex flex-col justify-start antialiased">
-      {/* In-App APK Auto Update Notification Banner */}
-      <AppUpdateBanner globalAutoUpdateEnabled={appConfig.autoUpdateEnabled !== false} />
+      {/* In-App APK Auto Update Notification Banner & Admin-Controlled Mandatory Update Lock */}
+      <AppUpdateBanner
+        globalAutoUpdateEnabled={appConfig.autoUpdateEnabled !== false}
+        mandatoryUpdateEnabled={Boolean(appConfig.mandatoryUpdateEnabled)}
+        mandatoryUpdateHours={appConfig.mandatoryUpdateHours ?? 3}
+        isAdmin={isAdmin}
+        onOpenAdminControls={() => {
+          setAdminInitialTab('controls');
+          setIsAdminPanelOpen(true);
+        }}
+      />
 
       {/* Global Admin Broadcast Announcement Banner */}
       {appConfig.announcementEnabled && appConfig.announcementText?.trim() && (

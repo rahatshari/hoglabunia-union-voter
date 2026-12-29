@@ -1,8 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { SessionHistoryItem } from '../types';
 import { convertToBengaliNumbers } from '../lib/bengaliUtils';
 import {
-  formatDurationBengali,
+  formatPreciseDurationBengali,
+  formatExitedAgoBengali,
   formatBengaliDateTime,
   getDeviceDetails,
 } from '../lib/sessionUtils';
@@ -43,11 +44,17 @@ export const AdminHistoryTab: React.FC<AdminHistoryTabProps> = ({
   const [confirmClearMode, setConfirmClearMode] = useState<'none' | 'filtered' | 'all'>('none');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isBulkWorking, setIsBulkWorking] = useState(false);
+  const [liveNow, setLiveNow] = useState<number>(() => Date.now());
 
   // Keep emailFilter synced if parent jumps here from a user card
-  React.useEffect(() => {
+  useEffect(() => {
     setEmailFilter(initialEmailFilter || 'all');
   }, [initialEmailFilter]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setLiveNow(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, []);
 
   const distinctEmails = useMemo(() => {
     const set = new Set<string>();
@@ -232,11 +239,12 @@ export const AdminHistoryTab: React.FC<AdminHistoryTabProps> = ({
               onChange={(e) => setReasonFilter(e.target.value as HistoryReasonFilter)}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:border-indigo-600 focus:bg-white"
             >
-              <option value="all">সব সেশন অবস্থা</option>
-              <option value="active">🟢 বর্তমানে চলমান</option>
-              <option value="logout">স্বাভাবিক লগআউট</option>
-              <option value="another_device">অন্য মোবাইলে লগইন</option>
-              <option value="kicked">অ্যাডমিন কর্তৃক বন্ধ</option>
+              <option value="all">সব ভিজিট অবস্থা</option>
+              <option value="active">🟢 এখন অ্যাপে আছেন</option>
+              <option value="app_exit">🏃 অ্যাপ থেকে বের হয়েছেন</option>
+              <option value="logout">🚪 লগআউট করেছেন</option>
+              <option value="another_device">📱 অন্য মোবাইলে লগইন</option>
+              <option value="kicked">🛑 অ্যাডমিন কর্তৃক বন্ধ</option>
             </select>
           </div>
         </div>
@@ -400,23 +408,27 @@ export const AdminHistoryTab: React.FC<AdminHistoryTabProps> = ({
                 <tr>
                   <th className="py-2.5 px-3">ব্যবহারকারী (জিমেইল)</th>
                   <th className="py-2.5 px-3">ডিভাইস</th>
-                  <th className="py-2.5 px-3">লগইন সময়</th>
-                  <th className="py-2.5 px-3">লগআউট সময়</th>
-                  <th className="py-2.5 px-3">সেশনে ছিল</th>
-                  <th className="py-2.5 px-3">অবস্থা / কারণ</th>
+                  <th className="py-2.5 px-3">কখন ঢুকেছে</th>
+                  <th className="py-2.5 px-3">কখন বের হয়েছে</th>
+                  <th className="py-2.5 px-3">কতক্ষণ অ্যাপে ছিল</th>
+                  <th className="py-2.5 px-3">কত সময় আগে বের হয়েছে</th>
+                  <th className="py-2.5 px-3">অবস্থা</th>
                   <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredHistory.map((item) => {
                   const dev = getDeviceDetails(item.deviceName);
-                  const reason = item.endReason || (item.logoutAt ? 'logout' : 'active');
-                  let endLabel = 'স্বাভাবিক লগআউট';
+                  const reason = item.endReason || (item.logoutAt ? 'app_exit' : 'active');
+                  let endLabel = 'অ্যাপ থেকে বের হয়েছেন';
                   let endColor = 'bg-slate-100 text-slate-700';
 
                   if (reason === 'active') {
-                    endLabel = '🟢 বর্তমানে চলমান';
+                    endLabel = '🟢 এখন অ্যাপে আছেন';
                     endColor = 'bg-emerald-100 text-emerald-800 border border-emerald-200';
+                  } else if (reason === 'logout') {
+                    endLabel = 'লগআউট করেছেন';
+                    endColor = 'bg-blue-50 text-blue-800 border border-blue-200';
                   } else if (reason === 'another_device') {
                     endLabel = 'অন্য মোবাইলে লগইন';
                     endColor = 'bg-amber-100 text-amber-800';
@@ -424,6 +436,11 @@ export const AdminHistoryTab: React.FC<AdminHistoryTabProps> = ({
                     endLabel = 'অ্যাডমিন কর্তৃক বন্ধ';
                     endColor = 'bg-red-100 text-red-800';
                   }
+
+                  const liveDurationSec =
+                    reason === 'active' && !item.logoutAt
+                      ? Math.max(1, Math.round((liveNow - item.loginAt) / 1000))
+                      : item.durationSeconds;
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/80 transition">
@@ -436,16 +453,25 @@ export const AdminHistoryTab: React.FC<AdminHistoryTabProps> = ({
                           <span>{dev.label}</span>
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-slate-600 font-medium whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-emerald-900 font-semibold whitespace-nowrap">
                         {formatBengaliDateTime(item.loginAt)}
                       </td>
-                      <td className="py-2.5 px-3 text-slate-600 font-medium whitespace-nowrap">
-                        {item.logoutAt ? formatBengaliDateTime(item.logoutAt) : (
-                          <span className="text-emerald-700 font-bold">চলমান</span>
+                      <td className="py-2.5 px-3 text-slate-700 font-semibold whitespace-nowrap">
+                        {item.logoutAt ? (
+                          formatBengaliDateTime(item.logoutAt)
+                        ) : (
+                          <span className="text-emerald-700 font-extrabold">এখন অ্যাপে আছেন</span>
                         )}
                       </td>
                       <td className="py-2.5 px-3 font-extrabold text-indigo-900 whitespace-nowrap">
-                        {formatDurationBengali(item.durationMinutes)}
+                        {formatPreciseDurationBengali(liveDurationSec, item.durationMinutes)}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-amber-900 whitespace-nowrap">
+                        {item.logoutAt ? (
+                          formatExitedAgoBengali(item.logoutAt, liveNow)
+                        ) : (
+                          <span className="text-emerald-700 font-extrabold">লাইভ সক্রিয়</span>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${endColor}`}>

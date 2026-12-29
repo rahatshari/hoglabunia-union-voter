@@ -13,6 +13,11 @@ export interface ClientSessionRecord {
   deviceName?: string;
   registeredAt: number;
   lastActive: number;
+  visitStartedAt?: number;
+  visitHistId?: string;
+  isForeground?: boolean;
+  lastExitAt?: number;
+  lastVisitDurationSeconds?: number;
 }
 
 const DEFAULT_ADMIN_EMAILS = [
@@ -29,6 +34,8 @@ export const DEFAULT_APP_CONFIG: AppGlobalConfig = {
   allowSlipPrint: true,
   disabledVillages: [],
   autoUpdateEnabled: true,
+  mandatoryUpdateEnabled: false,
+  mandatoryUpdateHours: 3,
 };
 
 const STORAGE_KEYS = {
@@ -183,38 +190,107 @@ export function replaceStoredHistoryExact(history: SessionHistoryItem[]): void {
   } catch {}
 }
 
+function isSessionLiveForeground(s: ClientSessionRecord, now: number): boolean {
+  return s.isForeground !== false && now - s.lastActive < 45000;
+}
+
 // Generate client-side AdminPanelData when running on GitHub Pages / Static Hosting
 export function buildClientAdminData(currentUserEmail: string): AdminPanelData {
   const adminEmails = loadStoredAdminEmails();
   const isAdmin = isEmailAdmin(currentUserEmail, adminEmails);
   const usersMap = loadStoredUsers();
   const sessionsMap = loadStoredSessions();
-  const history = loadStoredHistory();
+  const rawHistory = loadStoredHistory();
   const appConfig = loadStoredAppConfig();
 
   const now = Date.now();
   const activeSessions = Object.values(sessionsMap);
-  const onlineCount = activeSessions.filter((s) => now - s.lastActive < 45000).length;
+  const liveSessionIds = new Set(
+    activeSessions.filter((s) => isSessionLiveForeground(s, now)).map((s) => s.sessionId)
+  );
+  const liveVisitHistIds = new Set(
+    activeSessions
+      .filter((s) => isSessionLiveForeground(s, now) && s.visitHistId)
+      .map((s) => s.visitHistId!)
+  );
 
-  // Map users with online status and active duration
+  // Auto-resolve stale 'active' history rows whose app visit has ended (>45s without foreground heartbeat)
+  const history: SessionHistoryItem[] = rawHistory.map((h) => {
+    if (h.endReason === 'active' && !h.logoutAt) {
+      const isStillLive =
+        liveVisitHistIds.has(h.id) ||
+        (liveSessionIds.has(h.sessionId) && now - (h.lastActive || h.loginAt) < 45000);
+      if (isStillLive) {
+        const liveSec = Math.max(1, Math.round((now - h.loginAt) / 1000));
+        return {
+          ...h,
+          durationSeconds: liveSec,
+          durationMinutes: Math.max(1, Math.round(liveSec / 60)),
+        };
+      }
+      const exitAt = h.lastActive && h.lastActive >= h.loginAt ? h.lastActive : h.loginAt + Math.max(1, (h.durationMinutes || 1) * 60000);
+      const safeExit = Math.min(now, exitAt);
+      const durSec = Math.max(1, Math.round((safeExit - h.loginAt) / 1000));
+      return {
+        ...h,
+        logoutAt: safeExit,
+        durationSeconds: durSec,
+        durationMinutes: Math.max(1, Math.round(durSec / 60)),
+        endReason: 'app_exit',
+      };
+    }
+    return h;
+  });
+
+  const onlineCount = activeSessions.filter((s) => isSessionLiveForeground(s, now)).length;
+
+  // Map users with exact entry, exit, inside duration & online status
   const enrichedUsers: AppUserRecord[] = Object.values(usersMap).map((u) => {
-    const userSessions = activeSessions.filter(
-      (s) => s.email.toLowerCase() === u.email.toLowerCase()
-    );
-    const active = userSessions.sort((a, b) => b.lastActive - a.lastActive)[0];
-    const isOnline = userSessions.some((s) => now - s.lastActive < 45000);
-    const currentDuration = active
-      ? Math.max(1, Math.round((now - active.registeredAt) / 60000))
-      : 0;
+    const lowerEmail = u.email.toLowerCase();
+    const userSessions = activeSessions.filter((s) => s.email.toLowerCase() === lowerEmail);
+    const liveSess = [...userSessions]
+      .filter((s) => isSessionLiveForeground(s, now))
+      .sort((a, b) => b.lastActive - a.lastActive)[0];
+    const latestSess = [...userSessions].sort((a, b) => b.lastActive - a.lastActive)[0];
+    const userHist = history.filter((h) => h.email.toLowerCase() === lowerEmail);
+    const latestHist = userHist[0];
+    const latestClosedHist = userHist.find((h) => Boolean(h.logoutAt));
+
+    const isOnline = Boolean(liveSess);
+    const entryAt = isOnline
+      ? liveSess.visitStartedAt || liveSess.registeredAt
+      : latestHist?.loginAt || u.lastEntryAt || u.lastLoginAt || null;
+
+    const exitAt = isOnline
+      ? null
+      : u.lastExitAt ||
+        latestClosedHist?.logoutAt ||
+        (latestSess ? (latestSess.lastExitAt || latestSess.lastActive) : null) ||
+        null;
+
+    const currentVisitSec = isOnline
+      ? Math.max(1, Math.round((now - (liveSess.visitStartedAt || liveSess.registeredAt)) / 1000))
+      : latestClosedHist?.durationSeconds ||
+        u.lastVisitDurationSeconds ||
+        (latestClosedHist?.durationMinutes ? latestClosedHist.durationMinutes * 60 : 0) ||
+        latestSess?.lastVisitDurationSeconds ||
+        0;
+
+    const currentDurationMin = currentVisitSec > 0 ? Math.max(1, Math.round(currentVisitSec / 60)) : 0;
 
     return {
       ...u,
       isOnline,
-      activeSessionId: active?.sessionId,
-      activeSessionCount: userSessions.length,
-      currentSessionDuration: currentDuration,
-      deviceName: active?.deviceName || u.deviceName || undefined,
-      lastActive: active?.lastActive || u.lastLoginAt || undefined,
+      activeSessionId: (liveSess || latestSess)?.sessionId,
+      activeSessionCount: userSessions.filter((s) => isSessionLiveForeground(s, now)).length,
+      lastEntryAt: entryAt,
+      lastExitAt: exitAt,
+      currentSessionDuration: currentDurationMin,
+      currentSessionDurationSeconds: currentVisitSec,
+      lastVisitDurationSeconds: !isOnline ? currentVisitSec : u.lastVisitDurationSeconds,
+      lastVisitDurationMinutes: !isOnline ? currentDurationMin : u.lastVisitDurationMinutes,
+      deviceName: (liveSess || latestSess)?.deviceName || u.deviceName || latestHist?.deviceName || undefined,
+      lastActive: (liveSess || latestSess)?.lastActive || exitAt || u.lastActive || u.lastLoginAt || undefined,
     };
   });
 
@@ -225,12 +301,17 @@ export function buildClientAdminData(currentUserEmail: string): AdminPanelData {
     isAdmin,
     adminEmails,
     users: enrichedUsers,
-    activeUsers: activeSessions.map((s) => ({
-      ...s,
-      isOnline: now - s.lastActive < 45000,
-      durationMinutes: Math.max(1, Math.round((now - s.registeredAt) / 60000)),
-      lastSeenSecondsAgo: Math.max(0, Math.round((now - s.lastActive) / 1000)),
-    })),
+    activeUsers: activeSessions.map((s) => {
+      const visitStart = s.visitStartedAt || s.registeredAt;
+      const live = isSessionLiveForeground(s, now);
+      const endRef = live ? now : s.lastExitAt || s.lastActive;
+      return {
+        ...s,
+        isOnline: live,
+        durationMinutes: Math.max(1, Math.round((endRef - visitStart) / 60000)),
+        lastSeenSecondsAgo: Math.max(0, Math.round((now - s.lastActive) / 1000)),
+      };
+    }),
     history,
     summary,
     appConfig,
@@ -240,7 +321,7 @@ export function buildClientAdminData(currentUserEmail: string): AdminPanelData {
   };
 }
 
-// Register session on client
+// Register session on client (and start a fresh foreground visit if not already active)
 export function clientRegisterSession(
   email: string,
   sessionId: string,
@@ -262,12 +343,21 @@ export function clientRegisterSession(
   if (cfg.enforceSingleDevice !== false) {
     Object.entries(sessions).forEach(([oldSessId, s]) => {
       if (s.email.toLowerCase() === cleanEmail && oldSessId !== sessionId) {
-        const idx = history.findIndex((h) => h.sessionId === oldSessId && h.endReason === 'active');
+        const startTs = s.visitStartedAt || s.registeredAt;
+        const closeTs = s.lastExitAt || s.lastActive || now;
+        const durSec = Math.max(1, Math.round((closeTs - startTs) / 1000));
+        const durMin = Math.max(1, Math.round(durSec / 60));
+        const idx = history.findIndex(
+          (h) =>
+            (s.visitHistId && h.id === s.visitHistId) ||
+            (h.sessionId === oldSessId && h.endReason === 'active')
+        );
         if (idx >= 0) {
           history[idx] = {
             ...history[idx],
             logoutAt: now,
-            durationMinutes: Math.max(1, Math.round((now - s.registeredAt) / 60000)),
+            durationSeconds: durSec,
+            durationMinutes: durMin,
             endReason: 'another_device',
           };
         } else {
@@ -276,9 +366,10 @@ export function clientRegisterSession(
             email: s.email,
             sessionId: oldSessId,
             deviceName: s.deviceName,
-            loginAt: s.registeredAt,
+            loginAt: startTs,
             logoutAt: now,
-            durationMinutes: Math.max(1, Math.round((now - s.registeredAt) / 60000)),
+            durationSeconds: durSec,
+            durationMinutes: durMin,
             endReason: 'another_device',
           });
         }
@@ -287,34 +378,74 @@ export function clientRegisterSession(
     });
   }
 
-  // Record active entry if missing
-  if (!sessions[sessionId]) {
-    const existingActive = history.find((h) => h.sessionId === sessionId);
-    if (!existingActive) {
-      history.unshift({
-        id: `hist_${now}_${sessionId.slice(-6)}`,
-        email: cleanEmail,
-        sessionId,
-        deviceName,
-        loginAt: now,
-        durationMinutes: 1,
-        endReason: 'active',
-      });
+  const existingSess = sessions[sessionId];
+  const stillLiveSameVisit =
+    existingSess &&
+    existingSess.isForeground !== false &&
+    existingSess.visitHistId &&
+    now - existingSess.lastActive < 25000;
+
+  let visitStartedAt = now;
+  let visitHistId = `visit_${now}_${sessionId.slice(-6)}`;
+
+  if (stillLiveSameVisit) {
+    visitStartedAt = existingSess.visitStartedAt || existingSess.registeredAt || now;
+    visitHistId = existingSess.visitHistId!;
+  } else {
+    // Close any previous unclosed visit for this sessionId cleanly at its lastActive timestamp
+    if (existingSess) {
+      const prevStart = existingSess.visitStartedAt || existingSess.registeredAt || now;
+      const prevEnd = existingSess.lastExitAt || existingSess.lastActive || prevStart;
+      const prevSec = Math.max(1, Math.round((prevEnd - prevStart) / 1000));
+      const prevMin = Math.max(1, Math.round(prevSec / 60));
+      const prevIdx = history.findIndex(
+        (h) =>
+          (existingSess.visitHistId && h.id === existingSess.visitHistId) ||
+          (h.sessionId === sessionId && h.endReason === 'active')
+      );
+      if (prevIdx >= 0 && !history[prevIdx].logoutAt) {
+        history[prevIdx] = {
+          ...history[prevIdx],
+          logoutAt: prevEnd,
+          durationSeconds: prevSec,
+          durationMinutes: prevMin,
+          endReason: 'app_exit',
+        };
+      }
     }
+
+    history.unshift({
+      id: visitHistId,
+      email: cleanEmail,
+      sessionId,
+      deviceName,
+      loginAt: visitStartedAt,
+      lastActive: now,
+      durationSeconds: 1,
+      durationMinutes: 1,
+      endReason: 'active',
+    });
   }
+
   saveStoredHistory(history);
 
   sessions[sessionId] = {
     sessionId,
     email: cleanEmail,
     deviceName,
-    registeredAt: sessions[sessionId]?.registeredAt || now,
+    registeredAt: existingSess?.registeredAt || now,
+    visitStartedAt,
+    visitHistId,
+    isForeground: true,
     lastActive: now,
+    lastExitAt: existingSess?.lastExitAt,
+    lastVisitDurationSeconds: existingSess?.lastVisitDurationSeconds,
   };
   saveStoredSessions(sessions);
 
   if (user) {
     user.lastLoginAt = now;
+    user.lastEntryAt = visitStartedAt;
     user.deviceName = deviceName;
     user.lastActive = now;
     users[cleanEmail] = user;
@@ -326,6 +457,7 @@ export function clientRegisterSession(
       status: 'active',
       createdAt: now,
       lastLoginAt: now,
+      lastEntryAt: visitStartedAt,
       totalMinutesSpent: 0,
       lastPasswordChangedAt: null,
       deviceName,
@@ -335,6 +467,96 @@ export function clientRegisterSession(
   saveStoredUsers(users);
 
   return { success: true, isBlocked: false };
+}
+
+// Resume foreground visit when user re-opens or un-minimizes the app
+export function clientStartOrResumeVisit(
+  sessionId: string,
+  email: string,
+  deviceName?: string
+): void {
+  const sessions = loadStoredSessions();
+  const sess = sessions[sessionId];
+  const now = Date.now();
+  if (!sess) {
+    clientRegisterSession(email, sessionId, deviceName || 'Mobile Web');
+    return;
+  }
+  // If already foregrounded and active within 25s, just bump lastActive
+  if (sess.isForeground !== false && sess.visitHistId && now - sess.lastActive < 25000) {
+    sess.lastActive = now;
+    sessions[sessionId] = sess;
+    saveStoredSessions(sessions);
+    return;
+  }
+  clientRegisterSession(email, sessionId, deviceName || sess.deviceName || 'Mobile Web');
+}
+
+// Record exact exit timestamp & visit duration when user minimizes / closes / leaves the app
+// (Keeps device sessionId intact so persistent login & single-device check remain active!)
+export function clientExitAppVisit(sessionId: string, email: string): void {
+  const sessions = loadStoredSessions();
+  const cleanEmail = email.trim().toLowerCase();
+  const sess = sessions[sessionId];
+  if (!sess) return;
+  if (sess.isForeground === false && sess.lastExitAt) return;
+
+  const now = Date.now();
+  const visitStart = sess.visitStartedAt || sess.registeredAt || now;
+  const durationSeconds = Math.max(1, Math.round((now - visitStart) / 1000));
+  const durationMinutes = Math.max(1, Math.round(durationSeconds / 60));
+  const deltaSeconds = Math.max(0, (now - sess.lastActive) / 1000);
+
+  sess.isForeground = false;
+  sess.lastActive = now;
+  sess.lastExitAt = now;
+  sess.lastVisitDurationSeconds = durationSeconds;
+  sessions[sessionId] = sess;
+  saveStoredSessions(sessions);
+
+  const history = loadStoredHistory();
+  const idx = history.findIndex(
+    (h) =>
+      (sess.visitHistId && h.id === sess.visitHistId) ||
+      (h.sessionId === sessionId && h.endReason === 'active')
+  );
+  if (idx >= 0) {
+    history[idx] = {
+      ...history[idx],
+      logoutAt: now,
+      lastActive: now,
+      durationSeconds,
+      durationMinutes,
+      endReason: 'app_exit',
+    };
+  } else {
+    history.unshift({
+      id: sess.visitHistId || `visit_${visitStart}_${sessionId.slice(-6)}`,
+      email: cleanEmail,
+      sessionId,
+      deviceName: sess.deviceName,
+      loginAt: visitStart,
+      logoutAt: now,
+      lastActive: now,
+      durationSeconds,
+      durationMinutes,
+      endReason: 'app_exit',
+    });
+  }
+  saveStoredHistory(history);
+
+  const users = loadStoredUsers();
+  if (users[cleanEmail]) {
+    if (deltaSeconds > 0 && deltaSeconds < 300) {
+      users[cleanEmail].totalMinutesSpent =
+        Math.round(((users[cleanEmail].totalMinutesSpent || 0) + deltaSeconds / 60) * 100) / 100;
+    }
+    users[cleanEmail].lastExitAt = now;
+    users[cleanEmail].lastActive = now;
+    users[cleanEmail].lastVisitDurationSeconds = durationSeconds;
+    users[cleanEmail].lastVisitDurationMinutes = durationMinutes;
+    saveStoredUsers(users);
+  }
 }
 
 // Client End Session (on manual logout)
@@ -349,24 +571,34 @@ export function clientEndSession(
   const now = Date.now();
 
   if (sess) {
-    const duration = Math.max(1, Math.round((now - sess.registeredAt) / 60000));
+    const visitStart = sess.visitStartedAt || sess.registeredAt || now;
+    const durationSeconds = Math.max(1, Math.round((now - visitStart) / 1000));
+    const duration = Math.max(1, Math.round(durationSeconds / 60));
     const history = loadStoredHistory();
-    const idx = history.findIndex((h) => h.sessionId === sessionId);
+    const idx = history.findIndex(
+      (h) =>
+        (sess.visitHistId && h.id === sess.visitHistId) ||
+        (h.sessionId === sessionId && h.endReason === 'active')
+    );
     if (idx >= 0) {
       history[idx] = {
         ...history[idx],
         logoutAt: now,
+        lastActive: now,
+        durationSeconds,
         durationMinutes: duration,
         endReason: reason,
       };
     } else {
       history.unshift({
-        id: 'hist_' + now + '_' + Math.random().toString(36).substring(2, 7),
+        id: sess.visitHistId || 'hist_' + now + '_' + Math.random().toString(36).substring(2, 7),
         email: cleanEmail,
         sessionId,
         deviceName: sess.deviceName,
-        loginAt: sess.registeredAt,
+        loginAt: visitStart,
         logoutAt: now,
+        lastActive: now,
+        durationSeconds,
         durationMinutes: duration,
         endReason: reason,
       });
@@ -374,20 +606,48 @@ export function clientEndSession(
     saveStoredHistory(history);
     delete sessions[sessionId];
     saveStoredSessions(sessions);
+
+    const users = loadStoredUsers();
+    if (users[cleanEmail]) {
+      users[cleanEmail].lastExitAt = now;
+      users[cleanEmail].lastActive = now;
+      users[cleanEmail].lastVisitDurationSeconds = durationSeconds;
+      users[cleanEmail].lastVisitDurationMinutes = duration;
+      saveStoredUsers(users);
+    }
   }
 }
 
-// Client Heartbeat: updates lastActive and increments cumulative minutes
+// Client Heartbeat: updates lastActive and increments cumulative minutes while in foreground
 export function clientHeartbeat(sessionId: string): void {
   const sessions = loadStoredSessions();
   const sess = sessions[sessionId];
-  if (!sess) return;
+  if (!sess || sess.isForeground === false) return;
 
   const now = Date.now();
   const deltaSeconds = Math.max(0, (now - sess.lastActive) / 1000);
+  const visitStart = sess.visitStartedAt || sess.registeredAt || now;
+  const visitSec = Math.max(1, Math.round((now - visitStart) / 1000));
+  const visitMin = Math.max(1, Math.round(visitSec / 60));
+
   sess.lastActive = now;
+  sess.isForeground = true;
   sessions[sessionId] = sess;
   saveStoredSessions(sessions);
+
+  if (sess.visitHistId) {
+    const history = loadStoredHistory();
+    const idx = history.findIndex((h) => h.id === sess.visitHistId);
+    if (idx >= 0 && history[idx].endReason === 'active') {
+      history[idx] = {
+        ...history[idx],
+        lastActive: now,
+        durationSeconds: visitSec,
+        durationMinutes: visitMin,
+      };
+      replaceStoredHistoryExact(history);
+    }
+  }
 
   if (deltaSeconds > 0 && deltaSeconds < 300) {
     const users = loadStoredUsers();

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatDurationBengali,
+  formatPreciseDurationBengali,
+  formatExitedAgoBengali,
   formatTimeAgo,
   getDeviceDetails,
   computeSessionStats,
@@ -20,6 +22,23 @@ test('formatDurationBengali formats exact hours and mixed hours-minutes', () => 
   assert.equal(formatDurationBengali(60), '১ ঘণ্টা');
   assert.equal(formatDurationBengali(120), '২ ঘণ্টা');
   assert.equal(formatDurationBengali(75), '১ ঘণ্টা ১৫ মিনিট');
+});
+
+test('formatPreciseDurationBengali formats seconds, minutes+seconds, and hours+minutes accurately', () => {
+  assert.equal(formatPreciseDurationBengali(38), '৩৮ সেকেন্ড');
+  assert.equal(formatPreciseDurationBengali(125), '২ মিনিট ৫ সেকেন্ড');
+  assert.equal(formatPreciseDurationBengali(25 * 60 + 10), '২৫ মিনিট');
+  assert.equal(formatPreciseDurationBengali(3600 + 15 * 60), '১ ঘণ্টা ১৫ মিনিট');
+  assert.equal(formatPreciseDurationBengali(undefined, 0.5), '৩০ সেকেন্ড');
+});
+
+test('formatExitedAgoBengali formats relative exit timestamps in natural Bengali', () => {
+  const now = 10_000_000;
+  assert.equal(formatExitedAgoBengali(null, now), 'রেকর্ড নেই');
+  assert.equal(formatExitedAgoBengali(now - 5000, now), 'এইমাত্র');
+  assert.equal(formatExitedAgoBengali(now - 42_000, now), '৪২ সেকেন্ড আগে');
+  assert.equal(formatExitedAgoBengali(now - 15 * 60_000, now), '১৫ মিনিট আগে');
+  assert.equal(formatExitedAgoBengali(now - (2 * 60 + 10) * 60_000, now), '২ ঘণ্টা ১০ মিনিট আগে');
 });
 
 test('formatTimeAgo returns expected Bengali strings for recent activity', () => {

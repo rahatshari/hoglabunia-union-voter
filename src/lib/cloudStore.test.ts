@@ -188,5 +188,69 @@ test('buildAdminDataFromSnapshots merges users, active sessions, unlimited histo
   assert.ok(data.users.some((u) => u.email === 'worker2@gmail.com'));
   const w1 = data.users.find((u) => u.email === 'worker1@gmail.com');
   assert.strictEqual(w1?.isOnline, true);
+  assert.strictEqual(w1?.lastEntryAt, now - 120000);
+  assert.strictEqual(w1?.lastExitAt, null);
   assert.strictEqual(data.appConfig?.announcementEnabled, true);
+});
+
+test('buildAdminDataFromSnapshots computes exact entry, exit, and visit duration for backgrounded and force-closed app visits', () => {
+  const now = Date.now();
+  const entryTs = now - 20 * 60 * 1000; // entered 20 mins ago
+  const exitTs = now - 12 * 60 * 1000; // exited 12 mins ago (stayed 8 mins = 480s)
+
+  const data = buildAdminDataFromSnapshots({
+    currentUserEmail: 'rahatsharif10448@gmail.com',
+    adminEmailsRaw: { 'rahatsharif10448@gmail,com': true },
+    usersRaw: {
+      'fieldworker@gmail,com': {
+        email: 'fieldworker@gmail.com',
+        name: 'মাঠ কর্মী',
+        role: 'user',
+        status: 'active',
+        createdAt: now - 86400000,
+        totalMinutesSpent: 8,
+      },
+    },
+    sessionsRaw: {
+      sess_bg: {
+        sessionId: 'sess_bg',
+        email: 'fieldworker@gmail.com',
+        deviceName: 'Android Mobile',
+        registeredAt: now - 86400000,
+        visitStartedAt: entryTs,
+        visitHistId: 'visit_bg_1',
+        isForeground: false,
+        lastExitAt: exitTs,
+        lastActive: exitTs,
+      },
+    },
+    historyRaw: {
+      visit_bg_1: {
+        id: 'visit_bg_1',
+        email: 'fieldworker@gmail.com',
+        sessionId: 'sess_bg',
+        loginAt: entryTs,
+        lastActive: exitTs,
+        endReason: 'active',
+        durationMinutes: 8,
+      },
+    },
+    appConfigRaw: null,
+  });
+
+  // Session is backgrounded (isForeground: false), so user is NOT counted as currently online
+  assert.strictEqual(data.summary.onlineCount, 0);
+  const fw = data.users.find((u) => u.email === 'fieldworker@gmail.com');
+  assert.ok(fw);
+  assert.strictEqual(fw.isOnline, false);
+  assert.strictEqual(fw.lastEntryAt, entryTs);
+  assert.strictEqual(fw.lastExitAt, exitTs);
+  assert.strictEqual(fw.currentSessionDurationSeconds, 480);
+
+  // Stale 'active' history record is automatically finalized at exitTs as 'app_exit'
+  const histItem = data.history.find((h) => h.id === 'visit_bg_1');
+  assert.ok(histItem);
+  assert.strictEqual(histItem.endReason, 'app_exit');
+  assert.strictEqual(histItem.logoutAt, exitTs);
+  assert.strictEqual(histItem.durationSeconds, 480);
 });

@@ -24,6 +24,82 @@ export function formatDurationBengali(minutes: number): string {
 }
 
 /**
+ * Formats exact visit duration using seconds (when available) or fallback minutes
+ * so short visits (e.g. 38s) and medium visits (e.g. 4m 20s) display accurately.
+ */
+export function formatPreciseDurationBengali(
+  durationSeconds?: number | null,
+  fallbackMinutes?: number | null
+): string {
+  if (typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds > 0) {
+    const sec = Math.max(1, Math.round(durationSeconds));
+    if (sec < 60) {
+      return `${convertToBengaliNumbers(sec)} সেকেন্ড`;
+    }
+    const totalMinutes = Math.floor(sec / 60);
+    const remSec = sec % 60;
+    if (totalMinutes < 60) {
+      if (remSec > 0 && totalMinutes < 15) {
+        return `${convertToBengaliNumbers(totalMinutes)} মিনিট ${convertToBengaliNumbers(remSec)} সেকেন্ড`;
+      }
+      return `${convertToBengaliNumbers(totalMinutes)} মিনিট`;
+    }
+    const hours = Math.floor(totalMinutes / 60);
+    const remMin = totalMinutes % 60;
+    if (remMin === 0) {
+      return `${convertToBengaliNumbers(hours)} ঘণ্টা`;
+    }
+    return `${convertToBengaliNumbers(hours)} ঘণ্টা ${convertToBengaliNumbers(remMin)} মিনিট`;
+  }
+
+  if (typeof fallbackMinutes === 'number' && Number.isFinite(fallbackMinutes) && fallbackMinutes > 0) {
+    const secFromMin = Math.round(fallbackMinutes * 60);
+    if (secFromMin > 0 && secFromMin < 60) {
+      return `${convertToBengaliNumbers(secFromMin)} সেকেন্ড`;
+    }
+    return formatDurationBengali(fallbackMinutes);
+  }
+
+  return '০ সেকেন্ড';
+}
+
+/**
+ * Formats how long ago a user exited the app in natural Bengali
+ * e.g. "এইমাত্র বের হয়েছেন", "৪৫ সেকেন্ড আগে", "১৫ মিনিট আগে", "২ ঘণ্টা ১০ মিনিট আগে"
+ */
+export function formatExitedAgoBengali(
+  exitTimestamp?: number | null,
+  now: number = Date.now()
+): string {
+  if (!exitTimestamp || exitTimestamp <= 0) return 'রেকর্ড নেই';
+  const diffSec = Math.max(0, Math.floor((now - exitTimestamp) / 1000));
+  if (diffSec < 12) {
+    return 'এইমাত্র';
+  }
+  if (diffSec < 60) {
+    return `${convertToBengaliNumbers(diffSec)} সেকেন্ড আগে`;
+  }
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    return `${convertToBengaliNumbers(diffMin)} মিনিট আগে`;
+  }
+  const diffHours = Math.floor(diffMin / 60);
+  const remMin = diffMin % 60;
+  if (diffHours < 24) {
+    if (remMin > 0) {
+      return `${convertToBengaliNumbers(diffHours)} ঘণ্টা ${convertToBengaliNumbers(remMin)} মিনিট আগে`;
+    }
+    return `${convertToBengaliNumbers(diffHours)} ঘণ্টা আগে`;
+  }
+  const diffDays = Math.floor(diffHours / 24);
+  const remHours = diffHours % 24;
+  if (remHours > 0 && diffDays < 7) {
+    return `${convertToBengaliNumbers(diffDays)} দিন ${convertToBengaliNumbers(remHours)} ঘণ্টা আগে`;
+  }
+  return `${convertToBengaliNumbers(diffDays)} দিন আগে`;
+}
+
+/**
  * Formats a timestamp into Bengali date and time string.
  * e.g. 1730000000000 -> "৩১ অক্টো, ১০:৪৫ PM"
  */

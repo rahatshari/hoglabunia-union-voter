@@ -81,7 +81,59 @@ const COMMON_BLE_PRINT_SERVICES = [
 
 const LAST_PRINTER_STORAGE_KEY = 'voter_app_last_bt_printer_v1';
 
+export interface DiscoveredBluetoothDevice {
+  name: string;
+  address: string;
+  bonded: boolean;
+  isLikelyPrinter: boolean;
+}
+
+export interface NativePrinterSocketStatus {
+  connected: boolean;
+  name: string;
+  address: string;
+  bluetoothEnabled: boolean;
+  permissionGranted: boolean;
+}
+
 let connectedPrinter: BluetoothPrinterDevice | null = null;
+let btAsyncSeq = 0;
+let autoConnectInFlight: Promise<BluetoothPrinterDevice | null> | null = null;
+let nativeEventsBound = false;
+
+function emitPrinterStatusChanged(printer: BluetoothPrinterDevice | null): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('voter_bt_printer_status', {
+        detail: { printer },
+      })
+    );
+  }
+}
+
+function ensureNativeBluetoothEventSync(): void {
+  if (nativeEventsBound || typeof window === 'undefined') return;
+  nativeEventsBound = true;
+
+  window.addEventListener('voter_bt_connection_changed', (e: Event) => {
+    const detail = (e as CustomEvent)?.detail;
+    if (!detail || typeof detail !== 'object') return;
+    if (detail.connected && detail.address) {
+      connectedPrinter = {
+        name: detail.name || connectedPrinter?.name || 'ব্লুটুথ প্রিন্টার',
+        address: detail.address,
+        isNativeAndroid: true,
+      };
+      savePreferredPrinter({ address: connectedPrinter.address, name: connectedPrinter.name });
+      emitPrinterStatusChanged(connectedPrinter);
+    } else if (detail.connected === false) {
+      if (!connectedPrinter || connectedPrinter.isNativeAndroid) {
+        connectedPrinter = null;
+        emitPrinterStatusChanged(null);
+      }
+    }
+  });
+}
 
 export interface SavedPrinterPreference {
   id?: string;
@@ -119,6 +171,7 @@ export function savePreferredPrinter(pref: SavedPrinterPreference): void {
 }
 
 export function isAndroidNativeBluetooth(): boolean {
+  ensureNativeBluetoothEventSync();
   return typeof window !== 'undefined' && Boolean((window as any).AndroidNative);
 }
 
@@ -129,7 +182,45 @@ export function isBluetoothSupported(): boolean {
   return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
 }
 
+export function getNativeConnectionStatus(): NativePrinterSocketStatus | null {
+  if (!isAndroidNativeBluetooth()) return null;
+  const bridge = (window as any).AndroidNative;
+  if (typeof bridge.getConnectedPrinterStatus !== 'function') return null;
+  try {
+    const raw = bridge.getConnectedPrinterStatus();
+    if (!raw || typeof raw !== 'string') return null;
+    const parsed = JSON.parse(raw);
+    return {
+      connected: Boolean(parsed.connected),
+      name: typeof parsed.name === 'string' ? parsed.name : '',
+      address: typeof parsed.address === 'string' ? parsed.address : '',
+      bluetoothEnabled: Boolean(parsed.bluetoothEnabled),
+      permissionGranted: parsed.permissionGranted !== false,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function getConnectedPrinter(): BluetoothPrinterDevice | null {
+  ensureNativeBluetoothEventSync();
+  if (isAndroidNativeBluetooth()) {
+    const liveStatus = getNativeConnectionStatus();
+    if (liveStatus) {
+      if (liveStatus.connected && liveStatus.address) {
+        connectedPrinter = {
+          name: liveStatus.name || connectedPrinter?.name || 'ব্লুটুথ প্রিন্টার',
+          address: liveStatus.address,
+          isNativeAndroid: true,
+        };
+        return connectedPrinter;
+      }
+      // Socket is genuinely disconnected -> never return stale/fake connected state!
+      connectedPrinter = null;
+      return null;
+    }
+  }
+
   if (connectedPrinter) {
     if (connectedPrinter.isNativeAndroid) {
       return connectedPrinter;
@@ -139,6 +230,74 @@ export function getConnectedPrinter(): BluetoothPrinterDevice | null {
     }
   }
   return null;
+}
+
+/**
+ * Helper to invoke non-blocking async @JavascriptInterface Bluetooth methods on MainActivity's btExecutor
+ */
+function invokeNativeBtAsync(
+  trigger: (requestId: string) => void,
+  timeoutMs = 20000,
+  onProgress?: (percent: number) => void
+): Promise<any> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') {
+      reject(new BluetoothPrinterError('উইন্ডো পাওয়া যায়নি।', 'UNSUPPORTED'));
+      return;
+    }
+    const requestId = `bt_req_${Date.now()}_${++btAsyncSeq}`;
+    let settled = false;
+
+    const cleanup = () => {
+      window.removeEventListener('voter_bt_async_result', onResult);
+      if (onProgress) {
+        window.removeEventListener('voter_bt_print_progress', onProgressEvent);
+      }
+      clearTimeout(timer);
+    };
+
+    const onProgressEvent = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail && detail.requestId === requestId && typeof detail.percent === 'number') {
+        onProgress?.(Math.max(0, Math.min(100, Math.round(detail.percent))));
+      }
+    };
+
+    const onResult = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail || detail.requestId !== requestId || settled) return;
+      settled = true;
+      cleanup();
+      resolve(detail.result);
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(
+        new BluetoothPrinterError(
+          'প্রিন্টারের সাড়া পেতে দেরি হচ্ছে। প্রিন্টারটি অন আছে ও কাছাকাছি আছে কিনা দেখুন।',
+          'CONNECT_FAILED'
+        )
+      );
+    }, timeoutMs);
+
+    window.addEventListener('voter_bt_async_result', onResult);
+    if (onProgress) {
+      window.addEventListener('voter_bt_print_progress', onProgressEvent);
+    }
+
+    try {
+      trigger(requestId);
+    } catch (err: any) {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    }
+  });
 }
 
 /**
@@ -250,7 +409,6 @@ export function listNativePairedPrinters(): NativeBluetoothListResult {
 
   const bridge = (window as any).AndroidNative;
 
-  // Preferred new API (returns full device list + exact errorCode)
   if (typeof bridge.getPairedBluetoothDevices === 'function') {
     try {
       const raw = bridge.getPairedBluetoothDevices();
@@ -267,7 +425,6 @@ export function listNativePairedPrinters(): NativeBluetoothListResult {
     }
   }
 
-  // Fallback for older APK builds that only expose getPairedPrinterInfo()
   if (typeof bridge.getPairedPrinterInfo === 'function') {
     try {
       const raw = bridge.getPairedPrinterInfo();
@@ -294,7 +451,7 @@ export function listNativePairedPrinters(): NativeBluetoothListResult {
         }
       }
     } catch {
-      // Fall through to helpful prompt
+      // Fall through
     }
   }
 
@@ -302,7 +459,7 @@ export function listNativePairedPrinters(): NativeBluetoothListResult {
     success: false,
     errorCode: 'NO_PAIRED_DEVICES',
     error:
-      'কোনো পেয়ার করা প্রিন্টার পাওয়া যায়নি। ফোনের ব্লুটুথ চালু করে প্রিন্টারটি পেয়ার (Pair) করুন এবং নতুন APK আপডেট ব্যবহার করুন।',
+      'কোনো পেয়ার করা প্রিন্টার পাওয়া যায়নি। নিচের স্ক্যানার থেকে প্রিন্টারটি পেয়ার (Pair) করুন।',
     bluetoothEnabled: false,
     permissionGranted: true,
     devices: [],
@@ -323,6 +480,20 @@ export function openAndroidBluetoothSettings(): boolean {
   return false;
 }
 
+export function requestEnableAndroidBluetooth(): boolean {
+  if (!isAndroidNativeBluetooth()) return false;
+  const bridge = (window as any).AndroidNative;
+  if (typeof bridge.requestEnableBluetooth === 'function') {
+    try {
+      bridge.requestEnableBluetooth();
+      return true;
+    } catch {
+      // fallback below
+    }
+  }
+  return openAndroidBluetoothSettings();
+}
+
 export function requestAndroidBluetoothPermissions(): boolean {
   if (!isAndroidNativeBluetooth()) return false;
   const bridge = (window as any).AndroidNative;
@@ -337,8 +508,56 @@ export function requestAndroidBluetoothPermissions(): boolean {
   return false;
 }
 
+export function startNativeBluetoothScan(): {
+  success: boolean;
+  errorCode?: BluetoothErrorCode;
+  error?: string;
+} {
+  if (!isAndroidNativeBluetooth()) {
+    return {
+      success: false,
+      errorCode: 'UNSUPPORTED',
+      error: 'নেটিভ অ্যান্ড্রয়েড ব্লুটুথ স্ক্যানার পাওয়া যায়নি।',
+    };
+  }
+  const bridge = (window as any).AndroidNative;
+  if (typeof bridge.startBluetoothScan === 'function') {
+    try {
+      const raw = bridge.startBluetoothScan();
+      const parsed = typeof raw === 'string' && raw.trim().startsWith('{') ? JSON.parse(raw) : null;
+      if (parsed) {
+        return {
+          success: Boolean(parsed.success),
+          errorCode: (parsed.errorCode as BluetoothErrorCode) || '',
+          error: parsed.error || '',
+        };
+      }
+    } catch {
+      // fallback
+    }
+  }
+  openAndroidBluetoothSettings();
+  return {
+    success: false,
+    errorCode: 'UNSUPPORTED',
+    error: 'ফোনের ব্লুটুথ সেটিংস থেকে প্রিন্টার পেয়ার করুন।',
+  };
+}
+
+export function stopNativeBluetoothScan(): void {
+  if (!isAndroidNativeBluetooth()) return;
+  const bridge = (window as any).AndroidNative;
+  if (typeof bridge.stopBluetoothScan === 'function') {
+    try {
+      bridge.stopBluetoothScan();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 /**
- * Connect to a specific Android paired Bluetooth printer by its MAC address
+ * Connect to a specific Android Bluetooth printer by MAC address (non-blocking async when supported!)
  */
 export async function connectNativePrinterByAddress(
   address: string,
@@ -353,6 +572,29 @@ export async function connectNativePrinterByAddress(
 
   const bridge = (window as any).AndroidNative;
 
+  // 1. Commercial non-blocking background executor (zero WebView UI freeze!)
+  if (typeof bridge.connectPrinterAsync === 'function') {
+    const parsed = await invokeNativeBtAsync((reqId) => {
+      bridge.connectPrinterAsync(reqId, address);
+    }, 16000);
+    if (parsed && parsed.success) {
+      const printer: BluetoothPrinterDevice = {
+        name: parsed.name || nameHint || 'ব্লুটুথ প্রিন্টার',
+        address: parsed.address || address,
+        isNativeAndroid: true,
+      };
+      connectedPrinter = printer;
+      savePreferredPrinter({ address: printer.address, name: printer.name });
+      emitPrinterStatusChanged(printer);
+      return printer;
+    }
+    throw new BluetoothPrinterError(
+      parsed?.error || 'প্রিন্টারে কানেক্ট করা যায়নি। প্রিন্টারটি অন আছে কিনা দেখুন।',
+      (parsed?.errorCode as BluetoothErrorCode) || 'CONNECT_FAILED'
+    );
+  }
+
+  // 2. Synchronous fallback for older APK builds
   if (typeof bridge.connectPrinterByAddress === 'function') {
     const raw = bridge.connectPrinterByAddress(address);
     const parsed = typeof raw === 'string' && raw.trim().startsWith('{') ? JSON.parse(raw) : null;
@@ -364,6 +606,7 @@ export async function connectNativePrinterByAddress(
       };
       connectedPrinter = printer;
       savePreferredPrinter({ address: printer.address, name: printer.name });
+      emitPrinterStatusChanged(printer);
       return printer;
     }
     throw new BluetoothPrinterError(
@@ -372,7 +615,6 @@ export async function connectNativePrinterByAddress(
     );
   }
 
-  // Legacy APK fallback
   if (typeof bridge.connectPairedPrinter === 'function') {
     const raw = bridge.connectPairedPrinter();
     const parsed = typeof raw === 'string' && raw.trim().startsWith('{') ? JSON.parse(raw) : null;
@@ -384,6 +626,7 @@ export async function connectNativePrinterByAddress(
       };
       connectedPrinter = printer;
       savePreferredPrinter({ address: printer.address, name: printer.name });
+      emitPrinterStatusChanged(printer);
       return printer;
     }
   }
@@ -392,6 +635,40 @@ export async function connectNativePrinterByAddress(
     'প্রিন্টারের সাথে কানেক্ট করা যায়নি। প্রিন্টারটি অন আছে ও পেয়ার করা আছে কিনা দেখুন।',
     'CONNECT_FAILED'
   );
+}
+
+/**
+ * Pair (bond) a newly discovered nearby Bluetooth printer in-app & immediately connect its RFCOMM socket!
+ */
+export async function pairAndConnectNativePrinter(
+  address: string,
+  nameHint?: string
+): Promise<BluetoothPrinterDevice> {
+  if (!isAndroidNativeBluetooth()) {
+    throw new BluetoothPrinterError('অ্যান্ড্রয়েড ব্লুটুথ ব্রিজ পাওয়া যায়নি।', 'UNSUPPORTED');
+  }
+  const bridge = (window as any).AndroidNative;
+  if (typeof bridge.pairAndConnectPrinterAsync === 'function') {
+    const parsed = await invokeNativeBtAsync((reqId) => {
+      bridge.pairAndConnectPrinterAsync(reqId, address);
+    }, 35000);
+    if (parsed && parsed.success) {
+      const printer: BluetoothPrinterDevice = {
+        name: parsed.name || nameHint || 'ব্লুটুথ প্রিন্টার',
+        address: parsed.address || address,
+        isNativeAndroid: true,
+      };
+      connectedPrinter = printer;
+      savePreferredPrinter({ address: printer.address, name: printer.name });
+      emitPrinterStatusChanged(printer);
+      return printer;
+    }
+    throw new BluetoothPrinterError(
+      parsed?.error || 'প্রিন্টার পেয়ার ও কানেক্ট করা যায়নি। পিন চাইলে 0000 বা 1234 দিন।',
+      (parsed?.errorCode as BluetoothErrorCode) || 'CONNECT_FAILED'
+    );
+  }
+  return connectNativePrinterByAddress(address, nameHint);
 }
 
 async function findWritableCharacteristic(
@@ -429,73 +706,103 @@ async function findWritableCharacteristic(
 }
 
 /**
- * Automatically checks if a Bluetooth printer is already connected/paired in:
- * 1. Android Phone Bluetooth Settings (via AndroidNative bridge + saved preference)
- * 2. Previously authorized Web Bluetooth devices (navigator.bluetooth.getDevices)
+ * Automatically verifies & connects a saved/paired Bluetooth thermal printer in the background:
+ * - Never fakes "connected" status when the printer is actually powered off!
+ * - On Android Native with `connectPrinterAsync`, silently opens the real RFCOMM socket in the background
+ *   so printing later is instant (0ms connection delay).
  */
 export async function autoConnectBluetoothPrinter(): Promise<BluetoothPrinterDevice | null> {
   const existing = getConnectedPrinter();
   if (existing) return existing;
 
-  // 1. Check Android Native Bluetooth (Phone Settings Paired Printer)
-  if (isAndroidNativeBluetooth()) {
-    const listRes = listNativePairedPrinters();
-    if (listRes.success && listRes.devices.length > 0) {
-      const saved = getSavedPreferredPrinter();
-      const best = selectBestPairedPrinter(listRes.devices, saved?.address);
-      if (best) {
+  if (autoConnectInFlight) {
+    return autoConnectInFlight;
+  }
+
+  autoConnectInFlight = (async (): Promise<BluetoothPrinterDevice | null> => {
+    // 1. Android Native Bluetooth (verify real socket or silently connect on background executor)
+    if (isAndroidNativeBluetooth()) {
+      const liveStatus = getNativeConnectionStatus();
+      if (liveStatus && liveStatus.connected && liveStatus.address) {
         connectedPrinter = {
-          name: best.name,
-          address: best.address,
+          name: liveStatus.name || 'ব্লুটুথ প্রিন্টার',
+          address: liveStatus.address,
           isNativeAndroid: true,
         };
+        emitPrinterStatusChanged(connectedPrinter);
         return connectedPrinter;
       }
-    }
-    return null;
-  }
 
-  // 2. Check Web Bluetooth previously permitted devices (navigator.bluetooth.getDevices)
-  try {
-    if (
-      typeof navigator !== 'undefined' &&
-      'bluetooth' in navigator &&
-      typeof (navigator.bluetooth as any).getDevices === 'function'
-    ) {
-      const devices: BluetoothDevice[] = await (navigator.bluetooth as any).getDevices();
-      const saved = getSavedPreferredPrinter();
-      const savedPrinterId = saved?.id;
-
-      const sorted = [...devices].sort((a, b) =>
-        a.id === savedPrinterId ? -1 : b.id === savedPrinterId ? 1 : 0
-      );
-
-      for (const device of sorted) {
-        if (!device.gatt) continue;
-        try {
-          const server = await device.gatt.connect();
-          const writeChar = await findWritableCharacteristic(server);
-          if (writeChar) {
-            connectedPrinter = {
-              device,
-              characteristic: writeChar,
-              name: device.name || 'ব্লুটুথ প্রিন্টার',
-            };
-            device.addEventListener('gattserverdisconnected', () => {
-              connectedPrinter = null;
-            });
-            return connectedPrinter;
+      const listRes = listNativePairedPrinters();
+      if (listRes.success && listRes.devices.length > 0) {
+        const saved = getSavedPreferredPrinter();
+        const best = selectBestPairedPrinter(listRes.devices, saved?.address);
+        if (best) {
+          const bridge = (window as any).AndroidNative;
+          // Only auto-open socket silently when async non-blocking bridge is available
+          if (typeof bridge?.connectPrinterAsync === 'function') {
+            try {
+              return await connectNativePrinterByAddress(best.address, best.name);
+            } catch {
+              // Printer is currently turned off or out of range -> stay honestly disconnected
+              return null;
+            }
           }
-        } catch {
-          // Device might be out of range or off right now
         }
       }
+      return null;
     }
-  } catch {
-    // getDevices not enabled or no devices
-  }
 
-  return null;
+    // 2. Web Bluetooth previously permitted devices (navigator.bluetooth.getDevices)
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        'bluetooth' in navigator &&
+        typeof (navigator.bluetooth as any).getDevices === 'function'
+      ) {
+        const devices: BluetoothDevice[] = await (navigator.bluetooth as any).getDevices();
+        const saved = getSavedPreferredPrinter();
+        const savedPrinterId = saved?.id;
+
+        const sorted = [...devices].sort((a, b) =>
+          a.id === savedPrinterId ? -1 : b.id === savedPrinterId ? 1 : 0
+        );
+
+        for (const device of sorted) {
+          if (!device.gatt) continue;
+          try {
+            const server = await device.gatt.connect();
+            const writeChar = await findWritableCharacteristic(server);
+            if (writeChar) {
+              connectedPrinter = {
+                device,
+                characteristic: writeChar,
+                name: device.name || 'ব্লুটুথ প্রিন্টার',
+              };
+              device.addEventListener('gattserverdisconnected', () => {
+                connectedPrinter = null;
+                emitPrinterStatusChanged(null);
+              });
+              emitPrinterStatusChanged(connectedPrinter);
+              return connectedPrinter;
+            }
+          } catch {
+            // Device might be out of range or off right now
+          }
+        }
+      }
+    } catch {
+      // getDevices not enabled or no devices
+    }
+
+    return null;
+  })();
+
+  try {
+    return await autoConnectInFlight;
+  } finally {
+    autoConnectInFlight = null;
+  }
 }
 
 export async function connectBluetoothPrinter(): Promise<BluetoothPrinterDevice> {
@@ -505,7 +812,7 @@ export async function connectBluetoothPrinter(): Promise<BluetoothPrinterDevice>
     if (!listRes.success) {
       throw new BluetoothPrinterError(
         listRes.error ||
-          'ব্লুটুথ প্রিন্টার পাওয়া যায়নি। ফোনের ব্লুটুথ চালু করে প্রিন্টারটি পেয়ার করুন।',
+          'ব্লুটুথ প্রিন্টার পাওয়া যায়নি। ব্লুটুথ চালু করে প্রিন্টারটি পেয়ার করুন।',
         listRes.errorCode || 'NO_PAIRED_DEVICES',
         listRes.devices
       );
@@ -515,7 +822,7 @@ export async function connectBluetoothPrinter(): Promise<BluetoothPrinterDevice>
     const best = selectBestPairedPrinter(listRes.devices, saved?.address);
     if (!best) {
       throw new BluetoothPrinterError(
-        'একাধিক ব্লুটুথ ডিভাইস পাওয়া গেছে। নিচের তালিকা থেকে আপনার প্রিন্টারটি সিলেক্ট করুন।',
+        'একাধিক ব্লুটুথ ডিভাইস পাওয়া গেছে। তালিকা থেকে আপনার প্রিন্টারটি সিলেক্ট করুন।',
         'MULTIPLE_DEVICES_SELECT_REQUIRED',
         listRes.devices
       );
@@ -564,8 +871,10 @@ export async function connectBluetoothPrinter(): Promise<BluetoothPrinterDevice>
 
   device.addEventListener('gattserverdisconnected', () => {
     connectedPrinter = null;
+    emitPrinterStatusChanged(null);
   });
 
+  emitPrinterStatusChanged(connectedPrinter);
   return connectedPrinter;
 }
 
@@ -574,7 +883,7 @@ export async function disconnectBluetoothPrinter(): Promise<void> {
     connectedPrinter.device.gatt.disconnect();
   }
   if (
-    connectedPrinter?.isNativeAndroid &&
+    isAndroidNativeBluetooth() &&
     typeof window !== 'undefined' &&
     (window as any).AndroidNative?.disconnectPrinter
   ) {
@@ -585,17 +894,19 @@ export async function disconnectBluetoothPrinter(): Promise<void> {
     }
   }
   connectedPrinter = null;
+  emitPrinterStatusChanged(null);
 }
 
-// Convert Uint8Array to Base64 string for Android Native Bluetooth SPP transfer
+// Fast chunked Uint8Array -> Base64 encoder (zero single-char string concat lag!)
 export function uint8ArrayToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const len = bytes.byteLength;
-  for (let i = 0; i < len; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
   if (typeof btoa === 'function') {
-    return btoa(binary);
+    const chunkSize = 8192;
+    const parts: string[] = [];
+    for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+      const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.byteLength));
+      parts.push(String.fromCharCode.apply(null, Array.from(sub)));
+    }
+    return btoa(parts.join(''));
   }
   if (typeof Buffer !== 'undefined') {
     return Buffer.from(bytes).toString('base64');
@@ -853,9 +1164,43 @@ export async function sendEscPosToPrinter(
   // 1. Native Android Bluetooth SPP Printer
   if (printer.isNativeAndroid && isAndroidNativeBluetooth()) {
     const bridge = (window as any).AndroidNative;
-    if (onProgress) onProgress(25);
+    if (onProgress) onProgress(8);
     const b64 = uint8ArrayToBase64(data);
-    if (onProgress) onProgress(55);
+    if (onProgress) onProgress(15);
+
+    // Commercial non-blocking async print over MainActivity's btExecutor with real-time chunk progress!
+    if (typeof bridge.printEscPosAsync === 'function') {
+      const result = await invokeNativeBtAsync(
+        (reqId) => {
+          bridge.printEscPosAsync(reqId, b64, printer.address || '');
+        },
+        35000,
+        (nativePct) => {
+          if (onProgress) {
+            onProgress(Math.min(100, 15 + Math.round(nativePct * 0.85)));
+          }
+        }
+      );
+
+      if (!result || !result.success) {
+        throw new BluetoothPrinterError(
+          result?.error ||
+            'ব্লুটুথ প্রিন্টারে ডাটা পাঠানো যায়নি। প্রিন্টারটি অন আছে ও কাগজ আছে কিনা দেখুন।',
+          (result?.errorCode as BluetoothErrorCode) || 'PRINT_FAILED'
+        );
+      }
+      if (result.name || result.address) {
+        connectedPrinter = {
+          name: result.name || printer.name,
+          address: result.address || printer.address,
+          isNativeAndroid: true,
+        };
+        savePreferredPrinter({ address: connectedPrinter.address, name: connectedPrinter.name });
+        emitPrinterStatusChanged(connectedPrinter);
+      }
+      if (onProgress) onProgress(100);
+      return;
+    }
 
     if (typeof bridge.printEscPosBase64Detailed === 'function') {
       const resultRaw = bridge.printEscPosBase64Detailed(b64, printer.address || '');

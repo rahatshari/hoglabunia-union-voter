@@ -684,6 +684,8 @@ export function loadPendingUpdateCache(): RemoteReleaseInfo | null {
 export interface UpdateGraceStatus {
   hasUpdate: boolean;
   isMandatory: boolean;
+  mandatoryEnabled: boolean;
+  graceHours: number;
   remainingMs: number;
   elapsedMs: number;
   firstDetectedAt: number | null;
@@ -693,9 +695,27 @@ export function getUpdateGraceStatus(params: {
   remote: RemoteReleaseInfo | null;
   installedCode: number;
   installedName: string;
+  mandatoryUpdateEnabled?: boolean;
+  mandatoryUpdateHours?: number;
   now?: number;
 }): UpdateGraceStatus {
-  const { remote, installedCode, installedName, now = Date.now() } = params;
+  const {
+    remote,
+    installedCode,
+    installedName,
+    mandatoryUpdateEnabled = false,
+    mandatoryUpdateHours = 3,
+    now = Date.now(),
+  } = params;
+
+  const resolvedHours =
+    typeof mandatoryUpdateHours === 'number' &&
+    Number.isFinite(mandatoryUpdateHours) &&
+    mandatoryUpdateHours >= 0
+      ? mandatoryUpdateHours
+      : 3;
+  const mandatoryEnabled = Boolean(mandatoryUpdateEnabled);
+
   if (
     !remote ||
     !isRemoteVersionNewer(remote.versionCode, remote.versionName, installedCode, installedName)
@@ -703,6 +723,8 @@ export function getUpdateGraceStatus(params: {
     return {
       hasUpdate: false,
       isMandatory: false,
+      mandatoryEnabled,
+      graceHours: resolvedHours,
       remainingMs: 0,
       elapsedMs: 0,
       firstDetectedAt: null,
@@ -711,11 +733,16 @@ export function getUpdateGraceStatus(params: {
 
   const grace = recordOrGetUpdateFirstSeen(remote.versionName, now);
   savePendingUpdateCache(remote);
+  const graceDurationMs = Math.max(0, Math.round(resolvedHours * 60 * 60 * 1000));
   const elapsedMs = Math.max(0, now - grace.firstDetectedAt);
-  const remainingMs = Math.max(0, MANDATORY_UPDATE_GRACE_MS - elapsedMs);
+  const remainingMs = Math.max(0, graceDurationMs - elapsedMs);
+  const isMandatory = mandatoryEnabled && remainingMs <= 0;
+
   return {
     hasUpdate: true,
-    isMandatory: false,
+    isMandatory,
+    mandatoryEnabled,
+    graceHours: resolvedHours,
     remainingMs,
     elapsedMs,
     firstDetectedAt: grace.firstDetectedAt,

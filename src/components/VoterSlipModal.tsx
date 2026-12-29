@@ -65,7 +65,9 @@ import {
   sendEscPosToPrinter,
 } from '../lib/bluetoothPrinter';
 import { convertToBengaliNumbers } from '../lib/bengaliUtils';
+import { sortWithFavoriteVillagesFirst } from '../lib/favoriteVillagesStore';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
+import { BluetoothPrinterSheet } from './BluetoothPrinterSheet';
 import { ThermalPrintProgressModal, ThermalPrintStep } from './ThermalPrintProgressModal';
 
 interface VoterSlipModalProps {
@@ -146,7 +148,10 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
   const [queueSearchQuery, setQueueSearchQuery] = useState('');
   const [showQueuePanel, setShowQueuePanel] = useState(false);
 
-  const villageList = Object.keys(allVillages);
+  const villageList = useMemo(
+    () => sortWithFavoriteVillagesFirst(Object.keys(allVillages), (v) => v),
+    [allVillages, isOpen]
+  );
   const [selectedVillage, setSelectedVillage] = useState<string>(
     voter?.villageName || villageList[0] || ''
   );
@@ -346,7 +351,7 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
     };
   }, [isOpen, activeScreen, activePrintOption, voterData, candidate]);
 
-  // Event-driven Automatic Bluetooth Printer Detection (no 4s background timer jank!)
+  // Event-driven Commercial Bluetooth Printer Auto-Connect & Live ACL Socket Sync
   useEffect(() => {
     if (!isOpen) return;
 
@@ -357,6 +362,7 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
         if (mounted) setBluetoothDevice(current);
         return;
       }
+      if (mounted) setBluetoothDevice(null);
       const autoDev = await autoConnectBluetoothPrinter();
       if (mounted && autoDev) {
         setBluetoothDevice(autoDev);
@@ -364,6 +370,12 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
     };
 
     checkAutoConnect();
+    const onPrinterStatus = (e: Event) => {
+      const printer = ((e as CustomEvent)?.detail?.printer as BluetoothPrinterDevice | null) ?? null;
+      if (mounted) {
+        setBluetoothDevice(printer);
+      }
+    };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         checkAutoConnect();
@@ -385,12 +397,14 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
       }
       checkAutoConnect();
     };
+    window.addEventListener('voter_bt_printer_status', onPrinterStatus);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onVisibility);
     window.addEventListener('voter_bt_permissions_updated', onPermissionsUpdated);
 
     return () => {
       mounted = false;
+      window.removeEventListener('voter_bt_printer_status', onPrinterStatus);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onVisibility);
       window.removeEventListener('voter_bt_permissions_updated', onPermissionsUpdated);
@@ -1876,23 +1890,32 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
                     </div>
 
                     {bluetoothDevice ? (
-                      <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg font-bold text-[11px] inline-flex items-center gap-1">
-                        <span>🟢</span>
-                        <span className="max-w-[110px] truncate">{bluetoothDevice.name}</span>
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowBtPicker(true)}
+                        className="text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-lg font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
+                        title="ব্লুটুথ প্রিন্টার ম্যানেজার খুলুন"
+                      >
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        <span className="max-w-[125px] truncate">{bluetoothDevice.name}</span>
+                      </button>
                     ) : (
                       <button
                         type="button"
-                        onClick={handleConnectBluetooth}
+                        onClick={() => {
+                          if (isAndroidNativeBluetooth()) {
+                            setShowBtPicker(true);
+                          } else {
+                            handleConnectBluetooth();
+                          }
+                        }}
                         disabled={isConnectingBt}
-                        className="text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 rounded-lg font-bold text-[11px] cursor-pointer"
+                        className="text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-lg font-extrabold text-[11px] cursor-pointer transition"
                       >
-                        {isConnectingBt ? 'খুঁজছি...' : '🔗 প্রিন্টার সংযোগ'}
+                        {isConnectingBt ? '⏳ সংযোগ হচ্ছে...' : '🔗 প্রিন্টার সংযোগ'}
                       </button>
                     )}
                   </div>
-
-                  {renderBluetoothManagerPanel()}
 
                   {/* HD Thermal Paper Frame */}
                   <div className="w-full flex flex-col items-center py-0.5 overflow-hidden">
@@ -2912,6 +2935,19 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
           </>
         )}
       </div>
+
+      {/* Commercial-Grade Smooth Bluetooth Printer Manager & Live Nearby Scanner */}
+      <BluetoothPrinterSheet
+        isOpen={showBtPicker}
+        onClose={() => setShowBtPicker(false)}
+        connectedDevice={bluetoothDevice}
+        onConnectedChange={(dev) => {
+          setBluetoothDevice(dev);
+          if (dev) setBtStatusError(null);
+        }}
+        onShowNotice={showNotice}
+        initialError={btStatusError}
+      />
 
       {/* 3-Step Animated Dark Thermal Print Progress Modal (প্রস্তুত • ছবি তৈরি • প্রিন্ট) */}
       <ThermalPrintProgressModal

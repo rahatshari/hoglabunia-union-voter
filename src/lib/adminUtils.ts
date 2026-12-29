@@ -142,15 +142,27 @@ export function normalizeHistoryRecord(
   if (
     endReason !== 'active' &&
     endReason !== 'logout' &&
+    endReason !== 'app_exit' &&
     endReason !== 'another_device' &&
     endReason !== 'kicked'
   ) {
-    endReason = logoutAt ? 'logout' : 'active';
+    endReason = logoutAt ? 'app_exit' : 'active';
+  }
+
+  const endTime = logoutAt || lastActiveRaw || loginAt;
+  let durationSeconds = Number(rawVal.durationSeconds);
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    if (endTime > loginAt) {
+      durationSeconds = Math.max(1, Math.round((endTime - loginAt) / 1000));
+    } else if (Number.isFinite(Number(rawVal.durationMinutes)) && Number(rawVal.durationMinutes) > 0) {
+      durationSeconds = Math.max(1, Math.round(Number(rawVal.durationMinutes) * 60));
+    } else {
+      durationSeconds = undefined as unknown as number;
+    }
   }
 
   let durationMinutes = Number(rawVal.durationMinutes);
   if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
-    const endTime = logoutAt || lastActiveRaw || loginAt;
     durationMinutes = Math.max(1, Math.round((endTime - loginAt) / 60000));
   }
 
@@ -161,7 +173,9 @@ export function normalizeHistoryRecord(
     deviceName: rawVal.deviceName ? String(rawVal.deviceName) : undefined,
     loginAt,
     logoutAt,
+    lastActive: lastActiveRaw > 0 ? lastActiveRaw : undefined,
     durationMinutes,
+    durationSeconds: Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : undefined,
     endReason,
   };
 }
@@ -187,7 +201,11 @@ export function mergeHistoryRecords(...lists: SessionHistoryItem[][]): SessionHi
         const nextFinalized = Boolean(item.logoutAt && item.endReason !== 'active');
         if (nextFinalized && !existingFinalized) {
           byId.set(dedupeKey, item);
-        } else if (nextFinalized === existingFinalized && item.durationMinutes >= existing.durationMinutes) {
+        } else if (
+          nextFinalized === existingFinalized &&
+          (item.durationSeconds || item.durationMinutes * 60) >=
+            (existing.durationSeconds || existing.durationMinutes * 60)
+        ) {
           byId.set(dedupeKey, item);
         }
       }
@@ -198,7 +216,13 @@ export function mergeHistoryRecords(...lists: SessionHistoryItem[][]): SessionHi
 }
 
 export type HistoryDatePreset = 'all' | 'today' | '7days' | '30days' | 'custom';
-export type HistoryReasonFilter = 'all' | 'active' | 'logout' | 'another_device' | 'kicked';
+export type HistoryReasonFilter =
+  | 'all'
+  | 'active'
+  | 'app_exit'
+  | 'logout'
+  | 'another_device'
+  | 'kicked';
 
 export interface HistoryFilterOptions {
   query?: string;
@@ -345,16 +369,17 @@ function escapeCsvCell(value: string): string {
  * Formats login history records into a UTF-8 BOM CSV string for Excel download
  */
 export function exportHistoryToCsv(history: SessionHistoryItem[]): string {
-  const header = ['Record ID', 'Email', 'Device', 'Login Time', 'Logout Time', 'Duration (Minutes)', 'Status / End Reason'];
+  const header = ['Record ID', 'Email', 'Device', 'Entry Time', 'Exit Time', 'Duration (Minutes)', 'Status / End Reason'];
   const reasonMap: Record<string, string> = {
     active: 'বর্তমানে চলমান',
+    app_exit: 'অ্যাপ থেকে বের হয়েছেন',
     logout: 'স্বাভাবিক লগআউট',
     another_device: 'অন্য ডিভাইসে লগইন',
     kicked: 'অ্যাডমিন কর্তৃক বন্ধ',
   };
 
   const rows = history.map((h) => {
-    const reasonKey = h.endReason || (h.logoutAt ? 'logout' : 'active');
+    const reasonKey = h.endReason || (h.logoutAt ? 'app_exit' : 'active');
     const loginStr = h.loginAt ? new Date(h.loginAt).toISOString() : '';
     const logoutStr = h.logoutAt ? new Date(h.logoutAt).toISOString() : 'চলমান';
     return [

@@ -121,6 +121,11 @@ export interface CloudSessionDoc {
   deviceName?: string;
   registeredAt: number;
   lastActive: number;
+  visitStartedAt?: number;
+  visitHistId?: string;
+  isForeground?: boolean;
+  lastExitAt?: number;
+  lastVisitDurationSeconds?: number;
 }
 
 export interface CloudHistoryDoc {
@@ -130,8 +135,10 @@ export interface CloudHistoryDoc {
   deviceName?: string;
   loginAt: number;
   logoutAt?: number | null;
+  lastActive?: number;
   durationMinutes: number;
-  endReason: 'active' | 'logout' | 'another_device' | 'kicked';
+  durationSeconds?: number;
+  endReason: 'active' | 'app_exit' | 'logout' | 'another_device' | 'kicked';
   timestamp: number;
 }
 
@@ -471,7 +478,7 @@ export async function cloudRegisterSession(
     } catch {
       sessionsSnap = await get(ref(database, 'sessions')).catch(() => null);
     }
-    let existingSameSessionRegAt = 0;
+    let existingSameSession: CloudSessionDoc | null = null;
 
     if (sessionsSnap && sessionsSnap.exists()) {
       const allSessions = sessionsSnap.val() as Record<string, CloudSessionDoc>;
@@ -479,17 +486,22 @@ export async function cloudRegisterSession(
         if (!s || !s.email) continue;
         if (s.email.toLowerCase() === cleanEmail) {
           if (oldSid === sessionId) {
-            existingSameSessionRegAt = s.registeredAt || now;
+            existingSameSession = s;
           } else if (cfg.enforceSingleDevice !== false) {
-            const duration = Math.max(1, Math.round((now - (s.registeredAt || now)) / 60000));
-            const histId = `hist_${s.registeredAt || now}_${oldSid.slice(-6)}`;
+            const startTs = s.visitStartedAt || s.registeredAt || now;
+            const endTs = s.lastExitAt || s.lastActive || now;
+            const durationSeconds = Math.max(1, Math.round((endTs - startTs) / 1000));
+            const duration = Math.max(1, Math.round(durationSeconds / 60));
+            const histId = s.visitHistId || `hist_${startTs}_${oldSid.slice(-6)}`;
             await update(ref(database, `history/${histId}`), {
               id: histId,
               email: cleanEmail,
               sessionId: oldSid,
               deviceName: s.deviceName || 'Mobile',
-              loginAt: s.registeredAt || now,
+              loginAt: startTs,
               logoutAt: now,
+              lastActive: now,
+              durationSeconds,
               durationMinutes: duration,
               endReason: 'another_device',
             }).catch(() => null);
@@ -521,9 +533,11 @@ export async function cloudRegisterSession(
               hVal.sessionId !== sessionId
             ) {
               const closedAt = hVal.lastActive || hVal.loginAt || now;
-              const dur = Math.max(1, Math.round((closedAt - (hVal.loginAt || closedAt)) / 60000));
+              const durSec = Math.max(1, Math.round((closedAt - (hVal.loginAt || closedAt)) / 1000));
+              const dur = Math.max(1, Math.round(durSec / 60));
               await update(ref(database, `history/${hKey}`), {
                 logoutAt: closedAt,
+                durationSeconds: durSec,
                 durationMinutes: dur,
                 endReason: 'another_device',
               }).catch(() => null);
@@ -533,33 +547,75 @@ export async function cloudRegisterSession(
       } catch {}
     }
 
-    const regAt = existingSameSessionRegAt || now;
+    // Determine whether this is a continuation of a still-live foreground visit (<25s) or a fresh app entry
+    const isStillLiveForegroundVisit =
+      existingSameSession &&
+      existingSameSession.isForeground !== false &&
+      Boolean(existingSameSession.visitHistId) &&
+      now - (existingSameSession.lastActive || 0) < 25000;
+
+    let visitStartedAt = now;
+    let visitHistId = `visit_${now}_${sessionId.slice(-6)}`;
+
+    if (isStillLiveForegroundVisit && existingSameSession) {
+      visitStartedAt = existingSameSession.visitStartedAt || existingSameSession.registeredAt || now;
+      visitHistId = existingSameSession.visitHistId!;
+    } else if (existingSameSession) {
+      // Close the previous unclosed visit for this same device session at its exact lastActive timestamp!
+      const prevStart = existingSameSession.visitStartedAt || existingSameSession.registeredAt || now;
+      const prevExit = existingSameSession.lastExitAt || existingSameSession.lastActive || prevStart;
+      const prevSec = Math.max(1, Math.round((prevExit - prevStart) / 1000));
+      const prevMin = Math.max(1, Math.round(prevSec / 60));
+      const prevHistId =
+        existingSameSession.visitHistId || `hist_${existingSameSession.registeredAt}_${sessionId.slice(-6)}`;
+      await update(ref(database, `history/${prevHistId}`), {
+        id: prevHistId,
+        email: cleanEmail,
+        sessionId,
+        deviceName: existingSameSession.deviceName || deviceName,
+        loginAt: prevStart,
+        logoutAt: prevExit,
+        lastActive: prevExit,
+        durationSeconds: prevSec,
+        durationMinutes: prevMin,
+        endReason: 'app_exit',
+      }).catch(() => null);
+    }
+
+    const regAt = existingSameSession?.registeredAt || now;
     const currentSessionData: CloudSessionDoc = {
       sessionId,
       email: cleanEmail,
       deviceName,
       registeredAt: regAt,
+      visitStartedAt,
+      visitHistId,
+      isForeground: true,
       lastActive: now,
+      ...(existingSameSession?.lastExitAt ? { lastExitAt: existingSameSession.lastExitAt } : {}),
+      ...(existingSameSession?.lastVisitDurationSeconds
+        ? { lastVisitDurationSeconds: existingSameSession.lastVisitDurationSeconds }
+        : {}),
     };
     await set(ref(database, `sessions/${sessionId}`), currentSessionData);
 
-    const historyId = `hist_${regAt}_${sessionId.slice(-6)}`;
-    const existingHistSnap = await get(ref(database, `history/${historyId}`)).catch(() => null);
-    if (!existingHistSnap || !existingHistSnap.exists()) {
+    if (!isStillLiveForegroundVisit) {
       const historyRecord: CloudHistoryDoc = {
-        id: historyId,
+        id: visitHistId,
         email: cleanEmail,
         sessionId,
         deviceName,
-        loginAt: regAt,
+        loginAt: visitStartedAt,
         logoutAt: null,
+        lastActive: now,
         durationMinutes: 1,
+        durationSeconds: 1,
         endReason: 'active',
-        timestamp: regAt,
+        timestamp: visitStartedAt,
       };
-      await set(ref(database, `history/${historyId}`), historyRecord);
+      await set(ref(database, `history/${visitHistId}`), historyRecord);
     } else {
-      await update(ref(database, `history/${historyId}`), {
+      await update(ref(database, `history/${visitHistId}`), {
         lastActive: now,
         deviceName,
       }).catch(() => null);
@@ -574,9 +630,13 @@ export async function cloudRegisterSession(
       status: 'active',
       createdAt: existingUserData?.createdAt || now,
       lastLoginAt: now,
+      lastEntryAt: visitStartedAt,
+      lastExitAt: existingUserData?.lastExitAt || null,
+      lastVisitDurationSeconds: existingUserData?.lastVisitDurationSeconds || 0,
+      lastVisitDurationMinutes: existingUserData?.lastVisitDurationMinutes || 0,
       totalMinutesSpent: existingUserData?.totalMinutesSpent || 0,
       lastPasswordChangedAt: existingUserData?.lastPasswordChangedAt || null,
-      loginCount: (existingUserData?.loginCount || 0) + (existingSameSessionRegAt ? 0 : 1),
+      loginCount: (existingUserData?.loginCount || 0) + (isStillLiveForegroundVisit ? 0 : 1),
       deviceName,
       lastActive: now,
     };
@@ -590,7 +650,105 @@ export async function cloudRegisterSession(
 }
 
 /**
- * Cloud Heartbeat: keeps session active and tracks cumulative user minutes in Cloud
+ * Start or resume a foreground app visit when user returns to the app after minimizing/closing
+ */
+export async function cloudStartOrResumeVisit(
+  sessionId: string,
+  email: string,
+  deviceName: string
+): Promise<void> {
+  if (isDeviceOffline()) return;
+  try {
+    const sessionRef = ref(database, `sessions/${sessionId}`);
+    const snap = await get(sessionRef);
+    const now = Date.now();
+    if (!snap.exists()) {
+      await cloudRegisterSession(email, sessionId, deviceName);
+      return;
+    }
+    const sess = snap.val() as CloudSessionDoc;
+    if (sess.isForeground !== false && sess.visitHistId && now - (sess.lastActive || 0) < 25000) {
+      await update(sessionRef, { lastActive: now, isForeground: true }).catch(() => null);
+      return;
+    }
+    await cloudRegisterSession(email, sessionId, deviceName || sess.deviceName || 'Mobile Web');
+  } catch {
+    // ignore network glitch
+  }
+}
+
+/**
+ * Record exact exit timestamp & visit duration when user minimizes / closes / leaves the app
+ * while keeping `sessions/{sessionId}` registered for persistent login & single-device enforcement.
+ */
+export async function cloudExitAppVisit(sessionId: string, email: string): Promise<void> {
+  if (isDeviceOffline()) return;
+  const cleanEmail = email.trim().toLowerCase();
+  const emailKey = encodeEmailKey(cleanEmail);
+  const now = Date.now();
+
+  try {
+    const sessionRef = ref(database, `sessions/${sessionId}`);
+    const snap = await get(sessionRef);
+    if (!snap.exists()) return;
+
+    const sess = snap.val() as CloudSessionDoc;
+    if (sess.isForeground === false && sess.lastExitAt && now - sess.lastExitAt < 3000) {
+      return;
+    }
+
+    const visitStart = sess.visitStartedAt || sess.registeredAt || now;
+    const durationSeconds = Math.max(1, Math.round((now - visitStart) / 1000));
+    const durationMinutes = Math.max(1, Math.round(durationSeconds / 60));
+    const deltaSeconds = Math.max(0, (now - (sess.lastActive || now)) / 1000);
+    const histId = sess.visitHistId || `hist_${sess.registeredAt}_${sessionId.slice(-6)}`;
+
+    await Promise.allSettled([
+      update(sessionRef, {
+        isForeground: false,
+        lastActive: now,
+        lastExitAt: now,
+        lastVisitDurationSeconds: durationSeconds,
+      }),
+      update(ref(database, `history/${histId}`), {
+        id: histId,
+        email: cleanEmail,
+        sessionId,
+        deviceName: sess.deviceName || 'Mobile Web',
+        loginAt: visitStart,
+        logoutAt: now,
+        lastActive: now,
+        durationSeconds,
+        durationMinutes,
+        endReason: 'app_exit',
+      }),
+      (async () => {
+        const userRef = ref(database, `users/${emailKey}`);
+        const userSnap = await get(userRef);
+        if (userSnap.exists()) {
+          const u = userSnap.val();
+          const currentTotal = Number(u.totalMinutesSpent || 0);
+          const addedMin =
+            sess.isForeground !== false && deltaSeconds > 0 && deltaSeconds < 300
+              ? deltaSeconds / 60
+              : 0;
+          await update(userRef, {
+            totalMinutesSpent: Math.round((currentTotal + addedMin) * 100) / 100,
+            lastExitAt: now,
+            lastActive: now,
+            lastVisitDurationSeconds: durationSeconds,
+            lastVisitDurationMinutes: durationMinutes,
+          });
+        }
+      })(),
+    ]);
+  } catch {
+    // ignore network drops during app close; stale timeout fallback will synthesize exact exit at lastActive!
+  }
+}
+
+/**
+ * Cloud Heartbeat: keeps foreground visit active and tracks exact seconds/minutes in Cloud
  */
 export async function cloudHeartbeat(sessionId: string, email: string): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
@@ -603,14 +761,23 @@ export async function cloudHeartbeat(sessionId: string, email: string): Promise<
     if (!snap.exists()) return;
 
     const sess = snap.val() as CloudSessionDoc;
+    // If session was marked backgrounded earlier and user is now sending foreground heartbeats, start a fresh visit!
+    if (sess.isForeground === false || now - (sess.lastActive || 0) >= 60000) {
+      await cloudRegisterSession(cleanEmail, sessionId, sess.deviceName || 'Mobile Web');
+      return;
+    }
+
     const deltaSeconds = Math.max(0, (now - sess.lastActive) / 1000);
-    const totalSessionDuration = Math.max(1, Math.round((now - sess.registeredAt) / 60000));
+    const visitStart = sess.visitStartedAt || sess.registeredAt || now;
+    const visitDurationSec = Math.max(1, Math.round((now - visitStart) / 1000));
+    const visitDurationMin = Math.max(1, Math.round(visitDurationSec / 60));
 
-    await update(sessionRef, { lastActive: now });
+    await update(sessionRef, { lastActive: now, isForeground: true });
 
-    const historyId = `hist_${sess.registeredAt}_${sessionId.slice(-6)}`;
+    const historyId = sess.visitHistId || `hist_${sess.registeredAt}_${sessionId.slice(-6)}`;
     await update(ref(database, `history/${historyId}`), {
-      durationMinutes: totalSessionDuration,
+      durationSeconds: visitDurationSec,
+      durationMinutes: visitDurationMin,
       lastActive: now,
     }).catch(() => null);
 
@@ -634,7 +801,7 @@ export async function cloudHeartbeat(sessionId: string, email: string): Promise<
 }
 
 /**
- * Terminate a session cleanly in Cloud
+ * Terminate a session cleanly in Cloud (on manual logout)
  */
 export async function cloudEndSession(
   sessionId: string,
@@ -643,23 +810,35 @@ export async function cloudEndSession(
 ): Promise<void> {
   const now = Date.now();
   const cleanEmail = email.trim().toLowerCase();
+  const emailKey = encodeEmailKey(cleanEmail);
   try {
     const sessionRef = ref(database, `sessions/${sessionId}`);
     const snap = await get(sessionRef);
     if (snap.exists()) {
       const sess = snap.val() as CloudSessionDoc;
-      const duration = Math.max(1, Math.round((now - sess.registeredAt) / 60000));
-      const histId = `hist_${sess.registeredAt}_${sessionId.slice(-6)}`;
+      const visitStart = sess.visitStartedAt || sess.registeredAt || now;
+      const durationSeconds = Math.max(1, Math.round((now - visitStart) / 1000));
+      const duration = Math.max(1, Math.round(durationSeconds / 60));
+      const histId = sess.visitHistId || `hist_${sess.registeredAt}_${sessionId.slice(-6)}`;
 
       await update(ref(database, `history/${histId}`), {
         id: histId,
         email: cleanEmail,
         sessionId,
         deviceName: sess.deviceName || 'Mobile Web',
-        loginAt: sess.registeredAt,
+        loginAt: visitStart,
         logoutAt: now,
+        lastActive: now,
+        durationSeconds,
         durationMinutes: duration,
         endReason: reason,
+      }).catch(() => null);
+
+      await update(ref(database, `users/${emailKey}`), {
+        lastExitAt: now,
+        lastActive: now,
+        lastVisitDurationSeconds: durationSeconds,
+        lastVisitDurationMinutes: duration,
       }).catch(() => null);
 
       await remove(sessionRef).catch(() => null);
@@ -667,6 +846,10 @@ export async function cloudEndSession(
   } catch (err) {
     console.warn('Cloud end session error:', err);
   }
+}
+
+function isCloudSessionLive(s: CloudSessionDoc, now: number): boolean {
+  return s.isForeground !== false && now - s.lastActive < 45000;
 }
 
 /**
@@ -734,13 +917,67 @@ export function buildAdminDataFromSnapshots(params: {
           sessionId: s.sessionId || sid,
           email: String(s.email).trim().toLowerCase(),
           registeredAt: Number(s.registeredAt || now),
+          visitStartedAt: s.visitStartedAt ? Number(s.visitStartedAt) : undefined,
+          visitHistId: s.visitHistId ? String(s.visitHistId) : undefined,
+          isForeground: s.isForeground !== false,
+          lastExitAt: s.lastExitAt ? Number(s.lastExitAt) : undefined,
+          lastVisitDurationSeconds: s.lastVisitDurationSeconds
+            ? Number(s.lastVisitDurationSeconds)
+            : undefined,
           lastActive: Number(s.lastActive || s.registeredAt || now),
         });
       }
     });
   }
 
-  const historyList = parseCloudHistorySnapshot(params.historyRaw);
+  const liveSessionIds = new Set(
+    activeSessions.filter((s) => isCloudSessionLive(s, now)).map((s) => s.sessionId)
+  );
+  const liveVisitHistIds = new Set(
+    activeSessions
+      .filter((s) => isCloudSessionLive(s, now) && s.visitHistId)
+      .map((s) => s.visitHistId!)
+  );
+
+  // Parse all history rows & auto-close any stale 'active' visit whose heartbeat ended >=45s ago
+  const parsedRawHistory = parseCloudHistorySnapshot(params.historyRaw);
+  const historyList: SessionHistoryItem[] = parsedRawHistory.map((h) => {
+    if (h.endReason === 'active' && !h.logoutAt) {
+      const matchedSess = activeSessions.find((s) => s.sessionId === h.sessionId);
+      const isLive =
+        liveVisitHistIds.has(h.id) ||
+        (liveSessionIds.has(h.sessionId) &&
+          (!matchedSess?.visitHistId || matchedSess.visitHistId === h.id) &&
+          now - (h.lastActive || matchedSess?.lastActive || h.loginAt) < 45000);
+
+      if (isLive) {
+        const liveSec = Math.max(1, Math.round((now - h.loginAt) / 1000));
+        return {
+          ...h,
+          durationSeconds: liveSec,
+          durationMinutes: Math.max(1, Math.round(liveSec / 60)),
+        };
+      }
+
+      // User closed/minimized app without network exit write -> infer exact exit from lastActive!
+      const candidateExit =
+        h.lastActive ||
+        (matchedSess && (!matchedSess.visitHistId || matchedSess.visitHistId === h.id)
+          ? matchedSess.lastExitAt || matchedSess.lastActive
+          : 0) ||
+        h.loginAt + Math.max(1, (h.durationMinutes || 1)) * 60000;
+      const safeExit = Math.min(now, Math.max(h.loginAt + 1000, candidateExit));
+      const durSec = Math.max(1, Math.round((safeExit - h.loginAt) / 1000));
+      return {
+        ...h,
+        logoutAt: safeExit,
+        durationSeconds: durSec,
+        durationMinutes: Math.max(1, Math.round(durSec / 60)),
+        endReason: 'app_exit',
+      };
+    }
+    return h;
+  });
 
   historyList.forEach((h) => {
     const lower = h.email.toLowerCase();
@@ -752,31 +989,67 @@ export function buildAdminDataFromSnapshots(params: {
         status: 'active',
         createdAt: h.loginAt,
         lastLoginAt: h.loginAt,
+        lastEntryAt: h.loginAt,
+        lastExitAt: h.logoutAt || null,
         totalMinutesSpent: h.durationMinutes || 0,
       };
     }
   });
 
-  const onlineCount = activeSessions.filter((s) => now - s.lastActive < 45000).length;
+  const onlineCount = activeSessions.filter((s) => isCloudSessionLive(s, now)).length;
 
   const enrichedUsers: AppUserRecord[] = Object.values(cloudUsersMap).map((u) => {
-    const userSessions = activeSessions.filter(
-      (s) => s.email.toLowerCase() === u.email.toLowerCase()
-    );
-    const active = [...userSessions].sort((a, b) => b.lastActive - a.lastActive)[0];
-    const isOnline = userSessions.some((s) => now - s.lastActive < 45000);
-    const currentDuration = active
-      ? Math.max(1, Math.round((now - active.registeredAt) / 60000))
-      : 0;
+    const lowerEmail = u.email.toLowerCase();
+    const userSessions = activeSessions.filter((s) => s.email.toLowerCase() === lowerEmail);
+    const liveSess = [...userSessions]
+      .filter((s) => isCloudSessionLive(s, now))
+      .sort((a, b) => b.lastActive - a.lastActive)[0];
+    const latestSess = [...userSessions].sort((a, b) => b.lastActive - a.lastActive)[0];
+
+    const userHistory = historyList.filter((h) => h.email.toLowerCase() === lowerEmail);
+    const latestHist = userHistory[0];
+    const latestClosedHist = userHistory.find((h) => Boolean(h.logoutAt));
+
+    const isOnline = Boolean(liveSess);
+    const entryAt = isOnline
+      ? liveSess.visitStartedAt || liveSess.registeredAt
+      : latestHist?.loginAt || u.lastEntryAt || u.lastLoginAt || null;
+
+    const exitAt = isOnline
+      ? null
+      : [
+          u.lastExitAt || 0,
+          latestClosedHist?.logoutAt || 0,
+          latestSess ? latestSess.lastExitAt || latestSess.lastActive || 0 : 0,
+        ].reduce((max, ts) => (ts > max ? ts : max), 0) || null;
+
+    const currentOrLastVisitSec = isOnline
+      ? Math.max(1, Math.round((now - (liveSess.visitStartedAt || liveSess.registeredAt)) / 1000))
+      : latestClosedHist?.durationSeconds ||
+        u.lastVisitDurationSeconds ||
+        latestSess?.lastVisitDurationSeconds ||
+        (latestClosedHist?.durationMinutes ? latestClosedHist.durationMinutes * 60 : 0) ||
+        (u.lastVisitDurationMinutes ? u.lastVisitDurationMinutes * 60 : 0) ||
+        0;
+
+    const currentDurationMin =
+      currentOrLastVisitSec > 0 ? Math.max(1, Math.round(currentOrLastVisitSec / 60)) : 0;
 
     return {
       ...u,
       isOnline,
-      activeSessionId: active?.sessionId,
-      activeSessionCount: userSessions.length,
-      currentSessionDuration: currentDuration,
-      deviceName: active?.deviceName || u.deviceName || undefined,
-      lastActive: active?.lastActive || u.lastActive || u.lastLoginAt || undefined,
+      activeSessionId: (liveSess || latestSess)?.sessionId,
+      activeSessionCount: userSessions.filter((s) => isCloudSessionLive(s, now)).length,
+      lastEntryAt: entryAt,
+      lastExitAt: exitAt,
+      currentSessionDuration: currentDurationMin,
+      currentSessionDurationSeconds: currentOrLastVisitSec,
+      lastVisitDurationSeconds: !isOnline ? currentOrLastVisitSec : u.lastVisitDurationSeconds,
+      lastVisitDurationMinutes: !isOnline ? currentDurationMin : u.lastVisitDurationMinutes,
+      deviceName:
+        (liveSess || latestSess)?.deviceName || u.deviceName || latestHist?.deviceName || undefined,
+      lastActive:
+        (liveSess || latestSess)?.lastActive || exitAt || u.lastActive || u.lastLoginAt || undefined,
     };
   });
 
@@ -785,6 +1058,9 @@ export function buildAdminDataFromSnapshots(params: {
     if (!a.isOnline && b.isOnline) return 1;
     if (a.status === 'blocked' && b.status !== 'blocked') return 1;
     if (a.status !== 'blocked' && b.status === 'blocked') return -1;
+    const aRecent = a.lastExitAt || a.lastEntryAt || a.lastActive || 0;
+    const bRecent = b.lastExitAt || b.lastEntryAt || b.lastActive || 0;
+    if (bRecent !== aRecent) return bRecent - aRecent;
     return (b.totalMinutesSpent || 0) - (a.totalMinutesSpent || 0);
   });
 
@@ -806,12 +1082,17 @@ export function buildAdminDataFromSnapshots(params: {
     isAdmin,
     adminEmails,
     users: enrichedUsers,
-    activeUsers: activeSessions.map((s) => ({
-      ...s,
-      isOnline: now - s.lastActive < 45000,
-      durationMinutes: Math.max(1, Math.round((now - s.registeredAt) / 60000)),
-      lastSeenSecondsAgo: Math.max(0, Math.round((now - s.lastActive) / 1000)),
-    })),
+    activeUsers: activeSessions.map((s) => {
+      const visitStart = s.visitStartedAt || s.registeredAt;
+      const live = isCloudSessionLive(s, now);
+      const endRef = live ? now : s.lastExitAt || s.lastActive;
+      return {
+        ...s,
+        isOnline: live,
+        durationMinutes: Math.max(1, Math.round((endRef - visitStart) / 60000)),
+        lastSeenSecondsAgo: Math.max(0, Math.round((now - s.lastActive) / 1000)),
+      };
+    }),
     history: historyList,
     summary,
     appConfig,
@@ -1086,6 +1367,7 @@ export async function cloudToggleBlock(
  */
 export async function cloudKickSession(email: string): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
+  const emailKey = encodeEmailKey(cleanEmail);
   const now = Date.now();
 
   const sessionsSnap = await get(ref(database, 'sessions'));
@@ -1093,11 +1375,23 @@ export async function cloudKickSession(email: string): Promise<void> {
     const allSessions = sessionsSnap.val() as Record<string, CloudSessionDoc>;
     for (const [sId, s] of Object.entries(allSessions)) {
       if (s && s.email && s.email.toLowerCase() === cleanEmail) {
-        const histId = `hist_${s.registeredAt}_${sId.slice(-6)}`;
+        const startTs = s.visitStartedAt || s.registeredAt || now;
+        const endTs = s.isForeground === false && s.lastExitAt ? s.lastExitAt : now;
+        const durSec = Math.max(1, Math.round((endTs - startTs) / 1000));
+        const durMin = Math.max(1, Math.round(durSec / 60));
+        const histId = s.visitHistId || `hist_${s.registeredAt}_${sId.slice(-6)}`;
         await update(ref(database, `history/${histId}`), {
-          logoutAt: now,
-          durationMinutes: Math.max(1, Math.round((now - s.registeredAt) / 60000)),
+          logoutAt: endTs,
+          lastActive: endTs,
+          durationSeconds: durSec,
+          durationMinutes: durMin,
           endReason: 'kicked',
+        }).catch(() => null);
+
+        await update(ref(database, `users/${emailKey}`), {
+          lastExitAt: endTs,
+          lastVisitDurationSeconds: durSec,
+          lastVisitDurationMinutes: durMin,
         }).catch(() => null);
 
         await remove(ref(database, `sessions/${sId}`)).catch(() => null);
@@ -1121,11 +1415,23 @@ export async function cloudKickAllSessions(excludeEmail?: string): Promise<numbe
     if (!s || !s.email) continue;
     if (exclude && s.email.toLowerCase() === exclude) continue;
     kickedCount++;
-    const histId = `hist_${s.registeredAt}_${sId.slice(-6)}`;
+    const startTs = s.visitStartedAt || s.registeredAt || now;
+    const endTs = s.isForeground === false && s.lastExitAt ? s.lastExitAt : now;
+    const durSec = Math.max(1, Math.round((endTs - startTs) / 1000));
+    const durMin = Math.max(1, Math.round(durSec / 60));
+    const histId = s.visitHistId || `hist_${s.registeredAt}_${sId.slice(-6)}`;
     await update(ref(database, `history/${histId}`), {
-      logoutAt: now,
-      durationMinutes: Math.max(1, Math.round((now - s.registeredAt) / 60000)),
+      logoutAt: endTs,
+      lastActive: endTs,
+      durationSeconds: durSec,
+      durationMinutes: durMin,
       endReason: 'kicked',
+    }).catch(() => null);
+
+    await update(ref(database, `users/${encodeEmailKey(s.email)}`), {
+      lastExitAt: endTs,
+      lastVisitDurationSeconds: durSec,
+      lastVisitDurationMinutes: durMin,
     }).catch(() => null);
 
     await remove(ref(database, `sessions/${sId}`)).catch(() => null);

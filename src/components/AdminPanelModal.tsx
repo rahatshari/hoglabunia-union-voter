@@ -11,6 +11,8 @@ import {
 import { convertToBengaliNumbers } from '../lib/bengaliUtils';
 import {
   formatDurationBengali,
+  formatPreciseDurationBengali,
+  formatExitedAgoBengali,
   formatBengaliDateTime,
   formatTimeAgo,
   getDeviceDetails,
@@ -87,6 +89,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'active' | 'blocked' | 'admin'>('all');
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [historyInitialEmail, setHistoryInitialEmail] = useState<string>('all');
+  const [liveNow, setLiveNow] = useState<number>(() => Date.now());
 
   useEffect(() => {
     if (isOpen && initialTab) {
@@ -94,12 +97,23 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   }, [isOpen, initialTab]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setLiveNow(Date.now());
+    const timer = setInterval(() => {
+      setLiveNow(Date.now());
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [isOpen]);
+
   // Add User Form State
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newRole, setNewRole] = useState<'user' | 'admin'>('user');
+  const [newAllowSlipPrint, setNewAllowSlipPrint] = useState<boolean>(true);
+  const [newDisabledVillages, setNewDisabledVillages] = useState<string[]>([]);
   const [sendActivationEmail, setSendActivationEmail] = useState<boolean>(false);
   const [showAddUserPassword, setShowAddUserPassword] = useState<boolean>(false);
   const [isSubmittingUser, setIsSubmittingUser] = useState(false);
@@ -410,6 +424,24 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           saveStoredAdminEmails(updated);
           setAdminEmailsList(updated);
         }
+      } else {
+        // Save selected Voter Slip & Village Access Permissions immediately for the new account
+        try {
+          const updatedCfg = await saveCloudUserAccessOverride(
+            cleanMail,
+            {
+              allowSlipPrint: newAllowSlipPrint,
+              disabledVillages: newDisabledVillages,
+            },
+            currentUserEmail,
+            data?.appConfig || DEFAULT_APP_CONFIG
+          );
+          saveStoredAppConfig(updatedCfg);
+          setData((prev) => (prev ? { ...prev, appConfig: updatedCfg } : prev));
+          window.dispatchEvent(new Event('voter_app_config_changed'));
+        } catch (accessErr) {
+          console.warn('Notice: saveCloudUserAccessOverride on add user:', accessErr);
+        }
       }
 
       if (sendActivationEmail) {
@@ -420,8 +452,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
       showNotification(
         fbResult.alreadyExists
-          ? `✅ "${cleanMail}" ব্যবহারকারী তালিকায় সফলভাবে যুক্ত ও সক্রিয় করা হয়েছে!`
-          : `✅ "${cleanMail}" অ্যাকাউন্টটি সফলভাবে ফায়ারবেসে তৈরি ও সক্রিয় করা হয়েছে!`
+          ? `✅ "${cleanMail}" ব্যবহারকারী তালিকায় সফলভাবে যুক্ত ও পারমিশন কার্যকর হয়েছে!`
+          : `✅ "${cleanMail}" অ্যাকাউন্টটি নির্ধারিত গ্রাম ও স্লিপ পারমিশনসহ সফলভাবে তৈরি হয়েছে!`
       );
 
       setNewEmail('');
@@ -429,6 +461,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       setNewName('');
       setNewPhone('');
       setNewRole('user');
+      setNewAllowSlipPrint(true);
+      setNewDisabledVillages([]);
       setActiveTab('users');
       await syncRefreshIfOffline();
     } catch (err: any) {
@@ -1591,45 +1625,106 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           </div>
                         )}
 
-                        {/* Timing Breakdown Strip */}
-                        <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                          <div className="bg-indigo-50/70 p-2.5 rounded-xl flex items-center gap-2">
-                            <span className="text-lg">⏱️</span>
-                            <div>
-                              <span className="text-[10px] text-slate-500 font-bold block">
-                                {user.isOnline ? 'বর্তমানে অ্যাক্টিভ আছে' : 'সর্বশেষ সেশনে ছিল'}
-                              </span>
-                              <span className="font-extrabold text-indigo-900 text-xs sm:text-sm">
-                                {formatDurationBengali(user.currentSessionDuration || 0)}
-                              </span>
+                        {/* App Visit Entry / Exit / Inside Duration / Exited Ago Breakdown */}
+                        <div className="mt-3 pt-3 border-t border-slate-100 space-y-2 text-xs">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                            {/* 1. কখন অ্যাপে ঢুকেছে */}
+                            <div className="bg-emerald-50/70 border border-emerald-200/70 p-2.5 rounded-xl flex items-start gap-2">
+                              <span className="text-base leading-none mt-0.5">🚪</span>
+                              <div className="min-w-0">
+                                <span className="text-[10px] text-emerald-900/80 font-extrabold block">
+                                  কখন অ্যাপে ঢুকেছে
+                                </span>
+                                <span className="font-black text-emerald-950 text-xs block mt-0.5">
+                                  {user.lastEntryAt
+                                    ? formatBengaliDateTime(user.lastEntryAt)
+                                    : user.lastLoginAt
+                                    ? formatBengaliDateTime(user.lastLoginAt)
+                                    : 'এখনো ঢোকেননি'}
+                                </span>
+                              </div>
                             </div>
-                          </div>
 
-                          <div className="bg-amber-50/80 p-2.5 rounded-xl flex items-center gap-2 border border-amber-200/60">
-                            <span className="text-lg">⌛</span>
-                            <div>
-                              <span className="text-[10px] text-amber-800 font-extrabold block">
-                                অ্যাপে সর্বমোট সময় কাটিয়েছে
+                            {/* 2. কখন বের হয়েছে */}
+                            <div
+                              className={`p-2.5 rounded-xl flex items-start gap-2 border ${
+                                user.isOnline
+                                  ? 'bg-emerald-100/70 border-emerald-300'
+                                  : 'bg-rose-50/60 border-rose-200/70'
+                              }`}
+                            >
+                              <span className="text-base leading-none mt-0.5">
+                                {user.isOnline ? '🟢' : '🏃'}
                               </span>
-                              <span className="font-black text-amber-950 text-xs sm:text-sm">
-                                {formatCumulativeMinutesBengali(user.totalMinutesSpent || 0)}
-                              </span>
+                              <div className="min-w-0">
+                                <span className="text-[10px] text-slate-600 font-extrabold block">
+                                  কখন বের হয়েছে
+                                </span>
+                                {user.isOnline ? (
+                                  <span className="font-black text-emerald-800 text-xs block mt-0.5">
+                                    এখন অ্যাপের ভেতরে আছেন
+                                  </span>
+                                ) : (
+                                  <span className="font-black text-rose-950 text-xs block mt-0.5">
+                                    {user.lastExitAt
+                                      ? formatBengaliDateTime(user.lastExitAt)
+                                      : user.lastActive
+                                      ? formatBengaliDateTime(user.lastActive)
+                                      : 'রেকর্ড নেই'}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          </div>
 
-                          <div className="bg-slate-50 p-2.5 rounded-xl flex items-center gap-2">
-                            <span className="text-lg">🕒</span>
-                            <div>
-                              <span className="text-[10px] text-slate-500 font-bold block">
-                                {user.isOnline ? 'শেষ সক্রিয় রেসপন্স' : 'সর্বশেষ লগইন ছিল'}
-                              </span>
-                              <span className="font-bold text-slate-700 text-xs">
-                                {user.lastActive
-                                  ? formatTimeAgo(user.lastActive)
-                                  : user.lastLoginAt
-                                  ? formatBengaliDateTime(user.lastLoginAt)
-                                  : 'নতুন অ্যাকাউন্ট'}
-                              </span>
+                            {/* 3. কতক্ষণ অ্যাপের মধ্যে ছিল */}
+                            <div className="bg-indigo-50/80 border border-indigo-200/70 p-2.5 rounded-xl flex items-start gap-2">
+                              <span className="text-base leading-none mt-0.5">⏱️</span>
+                              <div className="min-w-0">
+                                <span className="text-[10px] text-indigo-900/80 font-extrabold block">
+                                  {user.isOnline ? 'এখন অ্যাপে আছেন' : 'কতক্ষণ অ্যাপের মধ্যে ছিল'}
+                                </span>
+                                <span className="font-black text-indigo-950 text-xs block mt-0.5">
+                                  {user.isOnline && user.lastEntryAt
+                                    ? `${formatPreciseDurationBengali(
+                                        Math.max(1, Math.round((liveNow - user.lastEntryAt) / 1000))
+                                      )} ধরে`
+                                    : (user.currentSessionDurationSeconds ||
+                                        user.lastVisitDurationSeconds ||
+                                        user.currentSessionDuration)
+                                    ? formatPreciseDurationBengali(
+                                        user.currentSessionDurationSeconds ||
+                                          user.lastVisitDurationSeconds,
+                                        user.currentSessionDuration || user.lastVisitDurationMinutes
+                                      )
+                                    : 'রেকর্ড নেই'}
+                                </span>
+                                <span className="text-[10px] text-slate-500 font-semibold block mt-0.5">
+                                  সর্বমোট: {formatCumulativeMinutesBengali(user.totalMinutesSpent || 0)}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* 4. কত সময় আগে বের হয়ে গেছে */}
+                            <div className="bg-amber-50/80 border border-amber-200/80 p-2.5 rounded-xl flex items-start gap-2">
+                              <span className="text-base leading-none mt-0.5">⏳</span>
+                              <div className="min-w-0">
+                                <span className="text-[10px] text-amber-900/80 font-extrabold block">
+                                  কত সময় আগে বের হয়েছে
+                                </span>
+                                {user.isOnline ? (
+                                  <span className="font-black text-emerald-700 text-xs block mt-0.5">
+                                    এখন অ্যাপে সক্রিয় (লাইভ)
+                                  </span>
+                                ) : (
+                                  <span className="font-black text-amber-950 text-xs block mt-0.5">
+                                    {user.lastExitAt
+                                      ? `${formatExitedAgoBengali(user.lastExitAt, liveNow)} বের হয়েছেন`
+                                      : user.lastActive
+                                      ? `${formatExitedAgoBengali(user.lastActive, liveNow)} বের হয়েছেন`
+                                      : 'নতুন অ্যাকাউন্ট'}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -1662,7 +1757,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   <span>➕</span> নতুন জিমেইল অ্যাকাউন্ট তৈরি করুন
                 </h4>
                 <p className="text-xs text-slate-500 mt-1">
-                  এখানে জিমেইল এবং পাসওয়ার্ড দিয়ে যুক্ত করলে অ্যাকাউন্টটি তাৎক্ষণিকভাবে ফায়ারবেসে তৈরি হবে এবং ব্যবহারকারী সরাসরি অ্যাপে লগইন করতে পারবেন।
+                  এখানে জিমেইল, পাসওয়ার্ড এবং এই অ্যাকাউন্টে কোন কোন গ্রাম ও ভোটার স্লিপের অ্যাক্সেস দেবেন তা সিলেক্ট করে যুক্ত করলেই সাথে সাথে সক্রিয় হয়ে যাবে।
                 </p>
               </div>
 
@@ -1793,6 +1888,122 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     </label>
                   </div>
                 </div>
+
+                {/* Granular Access Selection right when creating a new user account! */}
+                {newRole === 'user' ? (
+                  <div className="p-4 rounded-2xl bg-teal-50/60 border border-teal-200 space-y-3.5">
+                    <div className="border-b border-teal-200/70 pb-2">
+                      <h5 className="text-xs sm:text-sm font-black text-teal-950 flex items-center gap-1.5">
+                        <span>🎛️</span>
+                        <span>নতুন অ্যাকাউন্টের অ্যাক্সেস নির্ধারণ (গ্রাম ও ভোটার স্লিপ)</span>
+                      </h5>
+                      <p className="text-[11px] text-teal-800 mt-0.5">
+                        এই অ্যাকাউন্টে ভোটার স্লিপ প্রিন্ট এবং কোন কোন গ্রামের তালিকা দেখার অনুমতি দেবেন তা এখান থেকেই বেছে নিন।
+                      </p>
+                    </div>
+
+                    {/* 1. Voter Slip Print Access */}
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3">
+                      <div>
+                        <label
+                          htmlFor="new-user-slip-access"
+                          className="text-xs font-extrabold text-slate-900 cursor-pointer flex items-center gap-1.5"
+                        >
+                          <span>🖨️ ভোটার স্লিপ ও প্রিন্ট অ্যাক্সেস</span>
+                          <span
+                            className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                              newAllowSlipPrint
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {newAllowSlipPrint ? 'চালু থাকবে' : 'বন্ধ থাকবে'}
+                          </span>
+                        </label>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          বন্ধ করলে এই অ্যাকাউন্ট দিয়ে কোনো ভোটার স্লিপ তৈরি বা প্রিন্ট করা যাবে না।
+                        </p>
+                      </div>
+                      <input
+                        id="new-user-slip-access"
+                        type="checkbox"
+                        checked={newAllowSlipPrint}
+                        onChange={(e) => setNewAllowSlipPrint(e.target.checked)}
+                        className="w-5 h-5 accent-teal-600 cursor-pointer shrink-0"
+                      />
+                    </div>
+
+                    {/* 2. Village Access Selection */}
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-slate-900">
+                            🏘️ গ্রামের অ্যাক্সেস ({convertToBengaliNumbers(Math.max(0, villageNames.length - newDisabledVillages.length))}/{convertToBengaliNumbers(villageNames.length)} টি গ্রাম খোলা)
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            ট্যাপ করে যেকোনো গ্রাম চালু (🟢) বা বন্ধ (🔒) করুন:
+                          </p>
+                        </div>
+
+                        {villageNames.length > 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setNewDisabledVillages([])}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-100 hover:bg-emerald-200 text-emerald-900 cursor-pointer"
+                            >
+                              ✓ সব গ্রাম দিন
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setNewDisabledVillages([...villageNames])}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-rose-100 hover:bg-rose-200 text-rose-900 cursor-pointer"
+                            >
+                              🔒 সব বন্ধ
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {villageNames.length === 0 ? (
+                        <p className="text-[11px] text-slate-400 italic">গ্রামের তালিকা লোড হচ্ছে...</p>
+                      ) : (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {villageNames.map((vName) => {
+                            const isDisabled = newDisabledVillages.includes(vName);
+                            return (
+                              <button
+                                key={vName}
+                                type="button"
+                                onClick={() =>
+                                  setNewDisabledVillages((prev) =>
+                                    prev.includes(vName)
+                                      ? prev.filter((x) => x !== vName)
+                                      : [...prev, vName]
+                                  )
+                                }
+                                className={`px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition flex items-center justify-between gap-1.5 cursor-pointer ${
+                                  isDisabled
+                                    ? 'bg-rose-50 border-rose-300 text-rose-900'
+                                    : 'bg-emerald-50/80 border-emerald-200 text-emerald-950 hover:bg-emerald-100/70'
+                                }`}
+                              >
+                                <span className="truncate">{vName}</span>
+                                <span className="text-[10px] shrink-0 px-1.5 py-0.5 rounded-md font-extrabold bg-white/85">
+                                  {isDisabled ? '🔒 বন্ধ' : '🟢 খোলা'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 font-semibold">
+                    🛡️ অ্যাডমিন রোলে সকল গ্রাম এবং ভোটার স্লিপ প্রিন্টের পূর্ণ অ্যাক্সেস স্বয়ংক্রিয়ভাবে চালু থাকে।
+                  </div>
+                )}
 
                 <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-600 select-none">
                   <input

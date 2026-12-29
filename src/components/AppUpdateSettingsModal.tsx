@@ -3,6 +3,7 @@ import { ApkDownloadState, AppUpdatePreferences, RemoteReleaseInfo } from '../ty
 import { convertToBengaliNumbers } from '../lib/bengaliUtils';
 import {
   UpdateGraceStatus,
+  formatRemainingGraceBengali,
   getAndroidNativeBridge,
   refreshWebAppCachesAndReload,
 } from '../lib/appUpdateUtils';

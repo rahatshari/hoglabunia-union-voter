@@ -26,10 +26,23 @@ interface AdminControlsTabProps {
   onForceRefresh: () => void;
 }
 
+const MANDATORY_HOUR_PRESETS: Array<{ hours: number; label: string }> = [
+  { hours: 0, label: 'সাথে সাথে (০ ঘণ্টা)' },
+  { hours: 1, label: '১ ঘণ্টা' },
+  { hours: 2, label: '২ ঘণ্টা' },
+  { hours: 3, label: '৩ ঘণ্টা' },
+  { hours: 6, label: '৬ ঘণ্টা' },
+  { hours: 12, label: '১২ ঘণ্টা' },
+  { hours: 24, label: '২৪ ঘণ্টা' },
+  { hours: 48, label: '৪৮ ঘণ্টা' },
+];
+
 function serializeAppConfig(cfg: AppGlobalConfig): string {
   return JSON.stringify([
     Boolean(cfg.enforceSingleDevice),
     cfg.autoUpdateEnabled !== false,
+    Boolean(cfg.mandatoryUpdateEnabled),
+    Number(cfg.mandatoryUpdateHours ?? 3),
     cfg.allowSlipPrint !== false,
     [...(cfg.disabledVillages || [])].sort(),
     Boolean(cfg.announcementEnabled),
@@ -440,6 +453,114 @@ export const AdminControlsTab: React.FC<AdminControlsTabProps> = ({
             onChange={(e) => updateDraft({ autoUpdateEnabled: e.target.checked })}
             className="w-5 h-5 accent-emerald-600 cursor-pointer shrink-0 mt-0.5"
           />
+        </div>
+
+        {/* 4B. Admin-Controlled Mandatory Update Lock & Grace Hours Selector */}
+        <div
+          className={`p-4 rounded-2xl border space-y-3 transition ${
+            draft.mandatoryUpdateEnabled
+              ? 'bg-orange-50/80 border-orange-300'
+              : 'bg-slate-50 border-slate-200'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <label
+                htmlFor="cfg-mandatory-update"
+                className="text-xs sm:text-sm font-extrabold text-slate-900 cursor-pointer flex items-center gap-2 flex-wrap"
+              >
+                <span>⏳ নির্ধারিত ঘণ্টার মধ্যে বাধ্যতামূলক অ্যাপ আপডেট লক</span>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-black ${
+                    draft.mandatoryUpdateEnabled
+                      ? 'bg-orange-600 text-white'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {draft.mandatoryUpdateEnabled
+                    ? `চালু (${
+                        Number(draft.mandatoryUpdateHours ?? 3) <= 0
+                          ? 'সাথে সাথে লক'
+                          : `${convertToBengaliNumbers(Number(draft.mandatoryUpdateHours ?? 3))} ঘণ্টা`
+                      })`
+                    : 'বন্ধ আছে'}
+                </span>
+              </label>
+              <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                চালু করলে নতুন আপডেট আসার পর নিচে নির্ধারিত ঘণ্টার মধ্যে আপডেট না দিলে ব্যবহারকারীর অ্যাপটি আপডেট স্ক্রিনে লক হয়ে যাবে (আপডেট করলেই সাথে সাথে খুলে যাবে)। বন্ধ রাখলে আপডেট সম্পূর্ণ ঐচ্ছিক থাকবে।
+              </p>
+            </div>
+            <input
+              id="cfg-mandatory-update"
+              type="checkbox"
+              checked={Boolean(draft.mandatoryUpdateEnabled)}
+              onChange={(e) =>
+                updateDraft({
+                  mandatoryUpdateEnabled: e.target.checked,
+                  mandatoryUpdateHours:
+                    typeof draft.mandatoryUpdateHours === 'number' &&
+                    Number.isFinite(draft.mandatoryUpdateHours)
+                      ? draft.mandatoryUpdateHours
+                      : 3,
+                })
+              }
+              className="w-5 h-5 accent-orange-600 cursor-pointer shrink-0 mt-0.5"
+            />
+          </div>
+
+          <div className="pt-2 border-t border-slate-200/80 space-y-2.5">
+            <div className="text-[11px] font-extrabold text-slate-800">
+              কত ঘণ্টার মধ্যে আপডেট না দিলে অ্যাপ কাজ করবে না সিলেক্ট করুন:
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {MANDATORY_HOUR_PRESETS.map((preset) => {
+                const currentHours = Number(draft.mandatoryUpdateHours ?? 3);
+                const selected = currentHours === preset.hours;
+                return (
+                  <button
+                    key={preset.hours}
+                    type="button"
+                    onClick={() => updateDraft({ mandatoryUpdateHours: preset.hours })}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+                      selected
+                        ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
+                        : 'bg-white hover:bg-orange-50 text-slate-800 border-slate-300'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <label
+                htmlFor="cfg-mandatory-hours-input"
+                className="text-[11px] font-bold text-slate-700"
+              >
+                অথবা নিজের মতো ঘণ্টা লিখুন:
+              </label>
+              <input
+                id="cfg-mandatory-hours-input"
+                type="number"
+                min={0}
+                max={720}
+                step={0.5}
+                value={draft.mandatoryUpdateHours ?? 3}
+                onChange={(e) => {
+                  const rawVal = parseFloat(e.target.value);
+                  updateDraft({
+                    mandatoryUpdateHours:
+                      Number.isFinite(rawVal) && rawVal >= 0 ? rawVal : 0,
+                  });
+                }}
+                className="w-24 px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-black text-slate-900"
+              />
+              <span className="text-[11px] text-slate-600 font-semibold">
+                ঘণ্টা (০ দিলে আপডেট আসামাত্রই সাথে সাথে লক হবে)
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* 5. Global Announcement Banner */}

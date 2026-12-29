@@ -119,8 +119,10 @@ export interface SessionHistoryItem {
   deviceName?: string;
   loginAt: number;
   logoutAt?: number;
+  lastActive?: number;
   durationMinutes: number;
-  endReason?: 'logout' | 'another_device' | 'kicked' | 'active';
+  durationSeconds?: number;
+  endReason?: 'logout' | 'app_exit' | 'another_device' | 'kicked' | 'active';
 }
 
 export interface AdminSessionsResponse {
@@ -145,8 +147,13 @@ export interface AppUserRecord {
   status: 'active' | 'blocked';
   createdAt: number;
   lastLoginAt?: number | null;
+  lastEntryAt?: number | null;
+  lastExitAt?: number | null;
   totalMinutesSpent: number;
   currentSessionDuration?: number;
+  currentSessionDurationSeconds?: number;
+  lastVisitDurationMinutes?: number;
+  lastVisitDurationSeconds?: number;
   isOnline?: boolean;
   activeSessionId?: string;
   activeSessionCount?: number;
@@ -174,6 +181,8 @@ export interface AppGlobalConfig {
   disabledVillages?: string[];
   userAccessOverrides?: Record<string, UserAccessOverride>;
   autoUpdateEnabled?: boolean;
+  mandatoryUpdateEnabled?: boolean;
+  mandatoryUpdateHours?: number;
   updatedAt?: number;
   updatedBy?: string;
 }

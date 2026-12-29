@@ -12,6 +12,7 @@ import {
   checkForAppUpdates,
   clearUpdateGraceRecord,
   createInitialDownloadState,
+  formatRemainingGraceBengali,
   getAndroidNativeBridge,
   getInstalledAppVersion,
   getSessionDismissedVersion,
@@ -21,6 +22,7 @@ import {
   loadUpdatePrefs,
   normalizeVersionJson,
   pickNewestRemoteRelease,
+  refreshWebAppCachesAndReload,
   saveUpdatePrefs,
   setSessionDismissedVersion,
   shouldShowAutoUpdatePopup,
@@ -31,10 +33,18 @@ import { InAppDownloadManagerPanel } from './InAppDownloadManagerPanel';
 
 interface AppUpdateBannerProps {
   globalAutoUpdateEnabled?: boolean;
+  mandatoryUpdateEnabled?: boolean;
+  mandatoryUpdateHours?: number;
+  isAdmin?: boolean;
+  onOpenAdminControls?: () => void;
 }
 
 export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
   globalAutoUpdateEnabled = true,
+  mandatoryUpdateEnabled = false,
+  mandatoryUpdateHours = 3,
+  isAdmin = false,
+  onOpenAdminControls,
 }) => {
   const [currentVersionName, setCurrentVersionName] = useState<string>('1.0.0');
   const [currentVersionCode, setCurrentVersionCode] = useState<number>(100);
@@ -52,8 +62,18 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
   const [downloadState, setDownloadState] = useState<ApkDownloadState>(() =>
     createInitialDownloadState()
   );
+  const [liveNow, setLiveNow] = useState<number>(() => Date.now());
 
   const webDownloadAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!mandatoryUpdateEnabled || !updateInfo) return;
+    setLiveNow(Date.now());
+    const timer = setInterval(() => {
+      setLiveNow(Date.now());
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [mandatoryUpdateEnabled, updateInfo]);
 
   // Sync installed version info + cached pending update + native download status immediately
   useEffect(() => {
