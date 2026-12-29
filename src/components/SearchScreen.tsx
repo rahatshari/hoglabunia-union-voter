@@ -71,20 +71,32 @@ import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 import { VillageDropdownMenu, VillageMenuOption } from './VillageDropdownMenu';
 import { VoterCard } from './VoterCard';
 import { VoterDetailTab } from './VoterDetailSheet';
+import { VoiceSearchModal } from './VoiceSearchModal';
+import {
+  RankedVoiceCandidate,
+  VOICE_FIELD_LABELS,
+  rankVoiceAlternatives,
+} from '../lib/voiceSearchUtils';
 
 interface SearchScreenProps {
   villageTitle: string;
   villageKey: string;
   voters: Voter[];
+  allVillagesData?: Record<string, Voter[]>;
   villageNames?: string[];
   villageOptions?: VillageMenuOption[];
-  onSwitchVillage?: (villageKey: string) => void;
+  onSwitchVillage?: (
+    villageKey: string,
+    nextSearchOverride?: AppSearchFilters,
+    nextVoiceCandidates?: RankedVoiceCandidate[]
+  ) => void;
   allowSlipPrint?: boolean;
   annotationsMap?: Record<string, VoterAnnotation>;
   onAnnotationsChanged?: () => void;
   onOpenVoterDetail?: (voter: Voter, tab?: VoterDetailTab) => void;
   initialSearch?: AppSearchFilters;
   initialSettings?: AppSettings;
+  initialVoiceCandidates?: RankedVoiceCandidate[];
   onBack: () => void;
   onOpenAnalytics?: (village?: string) => void;
   onOpenSlipModal?: (voter?: Voter | null) => void;
@@ -224,6 +236,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   villageTitle,
   villageKey,
   voters,
+  allVillagesData,
   villageNames = [],
   villageOptions,
   onSwitchVillage,
@@ -233,6 +246,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   onOpenVoterDetail,
   initialSearch,
   initialSettings,
+  initialVoiceCandidates = [],
   onBack,
   onOpenAnalytics,
   onOpenSlipModal,
@@ -243,6 +257,9 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [voiceCandidates, setVoiceCandidates] = useState<RankedVoiceCandidate[]>(
+    () => initialVoiceCandidates || []
+  );
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => getRecentSearches());
 
@@ -399,6 +416,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
 
   const handleQueryInputChange = (rawVal: string) => {
     const val = activeField === 'dob' ? formatDobInput(rawVal) : rawVal;
+    if (voiceCandidates.length > 0) setVoiceCandidates([]);
     setSearch((prev) => ({
       ...prev,
       searchField: activeField,
@@ -435,6 +453,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   };
 
   const handleClearAllFilters = () => {
+    if (voiceCandidates.length > 0) setVoiceCandidates([]);
     setSearch((prev) => ({
       searchField: prev.searchField || 'name',
       query: '',
@@ -454,21 +473,64 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     }));
   };
 
+  const applyVoiceCandidate = (
+    cand: RankedVoiceCandidate,
+    allCandidates: RankedVoiceCandidate[]
+  ) => {
+    const nextSearchObj: AppSearchFilters = {
+      ...search,
+      searchField: cand.field,
+      query: cand.query,
+      omni: '',
+      serial: '',
+      name: '',
+      father: '',
+      mother: '',
+      dob: '',
+      voterId: '',
+      address: '',
+      profession: '',
+      gender: cand.gender || search.gender,
+    };
+
+    const nextCands = allCandidates.length > 1 ? allCandidates : [];
+    setVoiceCandidates(nextCands);
+    if (cand.query) {
+      setRecentSearches(addRecentSearch(cand.query));
+    }
+
+    const countTxt =
+      cand.matchCount > 0 ? ` (${convertToBengaliNumbers(cand.matchCount)} জন)` : '';
+    showToast(`🎙️ ${cand.summaryHint}${countTxt}`);
+
+    if (
+      cand.villageName &&
+      cand.villageName !== villageKey &&
+      onSwitchVillage &&
+      (!allVillagesData || allVillagesData[cand.villageName])
+    ) {
+      onSwitchVillage(cand.villageName, nextSearchObj, nextCands);
+      return;
+    }
+
+    setSearch(nextSearchObj);
+  };
+
   const handleVoiceSearch = () => {
-    import('../lib/nativeBridge').then(({ startBengaliVoiceInput }) => {
-      startBengaliVoiceInput({
-        onStart: () => setIsListening(true),
-        onEnd: () => setIsListening(false),
-        onResult: (transcript) => {
-          handleQueryInputChange(transcript);
-          setRecentSearches(addRecentSearch(transcript));
-        },
-        onError: (msg) => {
-          setIsListening(false);
-          showToast(msg);
-        },
-      });
-    });
+    setIsListening(true);
+  };
+
+  const handleVoiceResult = (primary: string, alternatives: string[]) => {
+    const { best, candidates } = rankVoiceAlternatives(
+      alternatives.length > 0 ? alternatives : [primary],
+      {
+        voters,
+        villagesData: allVillagesData,
+        defaultField: activeField,
+        villageNames,
+      }
+    );
+    applyVoiceCandidate(best, candidates);
   };
 
   const copyToClipboard = (txt: string, successMsg: string) => {
@@ -889,13 +951,62 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition cursor-pointer ${
                 isListening
                   ? 'bg-[var(--md-error)] text-[var(--md-on-error)] animate-pulse'
-                  : 'hover:bg-[var(--md-surface-container-highest)] text-[var(--md-on-surface-variant)]'
+                  : 'bg-[var(--md-primary-container)]/70 hover:bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]'
               }`}
-              title="বাংলা ভয়েস সার্চ"
+              title="স্মার্ট বাংলা ভয়েস সার্চ"
             >
               {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </button>
           </div>
+
+          {/* 1-Tap Voice Alternative Suggestions (when recognizer returns multiple Bengali spellings) */}
+          {voiceCandidates.length > 1 && (
+            <div className="flex items-center gap-1.5 flex-wrap px-1 pt-0.5">
+              <span className="text-[11px] font-extrabold text-[var(--md-on-surface-variant)] shrink-0">
+                🎙️ অন্য সম্ভাব্য কথা:
+              </span>
+              {voiceCandidates.map((cand, idx) => {
+                const isSelected =
+                  cand.field === activeField && cand.query === (search.query || '').trim();
+                return (
+                  <button
+                    key={`${cand.field}_${cand.query}_${idx}`}
+                    type="button"
+                    onClick={() => applyVoiceCandidate(cand, voiceCandidates)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer active:scale-95 ${
+                      isSelected
+                        ? 'bg-[var(--md-primary)] text-[var(--md-on-primary)] shadow-2xs'
+                        : 'bg-[var(--md-surface-container-high)] text-[var(--md-on-surface)] hover:bg-[var(--md-surface-container-highest)]'
+                    }`}
+                  >
+                    <span>
+                      {cand.fieldDetected ? `${VOICE_FIELD_LABELS[cand.field]}: ` : ''}
+                      {cand.query}
+                    </span>
+                    {cand.matchCount > 0 && (
+                      <span
+                        className={`text-[10px] px-1.5 rounded-full ${
+                          isSelected
+                            ? 'bg-white/20 text-white'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {convertToBengaliNumbers(cand.matchCount)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setVoiceCandidates([])}
+                className="text-[11px] font-bold text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)] px-1 cursor-pointer"
+                title="লুকান"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {activeFieldMeta.hint && (
             <p className="text-[11px] font-semibold text-[var(--md-primary)] px-1">
@@ -1340,6 +1451,14 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           <ArrowUp className="w-5 h-5" />
         </button>
       )}
+
+      <VoiceSearchModal
+        isOpen={isListening}
+        activeField={activeField}
+        scopeLabel={villageTitle || 'সকল গ্রাম'}
+        onClose={() => setIsListening(false)}
+        onResult={handleVoiceResult}
+      />
     </div>
   );
 };

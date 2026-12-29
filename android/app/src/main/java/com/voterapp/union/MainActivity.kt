@@ -29,7 +29,9 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Base64
 import android.util.Log
 import android.view.View
@@ -106,6 +108,12 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var isBtReceiverRegistered = false
     @Volatile private var pendingBondRequestId: String? = null
     @Volatile private var pendingBondAddress: String? = null
+
+    // Enhanced Native Bengali Voice Search (In-app streaming SpeechRecognizer + System fallback)
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isSpeechRecognizerListening: Boolean = false
+    private var pendingVoiceLang: String = "bn-BD"
+    private var lastVoiceRmsEmitMs: Long = 0L
 
     // WebViewAssetLoader serves assets from secure HTTPS origin to enable ES Modules & CORS without blank screen
     private val localAppUrl = "https://appassets.androidplatform.net/assets/public/index.html"
@@ -352,37 +360,234 @@ class MainActivity : AppCompatActivity() {
         fileChooserCallback = null
     }
 
-    // Native Android Voice Search Launcher (works reliably inside WebView for Bengali bn-BD)
+    // Request RECORD_AUDIO permission for smooth in-app streaming Bengali Voice Search
+    private val voiceAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startInAppSpeechRecognizer(pendingVoiceLang)
+        } else {
+            // Even without in-app mic permission, Google's system voice dialog still works!
+            launchSystemVoiceIntent(pendingVoiceLang)
+        }
+    }
+
+    // Native Android Voice Search Launcher (System RecognizerIntent fallback returning top 5 alternatives)
     private val voiceRecognitionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         try {
             if (result.resultCode == RESULT_OK) {
                 val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                val spokenText = matches?.firstOrNull()?.trim() ?: ""
-                if (spokenText.isNotEmpty()) {
-                    val payload = JSONObject().put("text", spokenText).toString()
-                    val quoted = JSONObject.quote(payload)
-                    webView.post {
-                        webView.evaluateJavascript(
-                            "window.dispatchEvent(new CustomEvent('voter_native_voice_result', { detail: JSON.parse($quoted) }));",
-                            null
-                        )
-                    }
+                if (!matches.isNullOrEmpty()) {
+                    dispatchVoiceResult(matches)
                     return@registerForActivityResult
                 }
+            } else if (result.resultCode == RESULT_CANCELED) {
+                dispatchVoiceError("ভয়েস সার্চ বাতিল করা হয়েছে", cancelled = true)
+                return@registerForActivityResult
             }
-            val errPayload = JSONObject().put("message", "কোনো কথা শোনা যায়নি, আবার চেষ্টা করুন").toString()
-            val quotedErr = JSONObject.quote(errPayload)
-            webView.post {
-                webView.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('voter_native_voice_error', { detail: JSON.parse($quotedErr) }));",
-                    null
-                )
-            }
+            dispatchVoiceError("কোনো কথা শোনা যায়নি, আবার চেষ্টা করুন", cancelled = false)
         } catch (e: Exception) {
             Log.e("VoterApp", "voiceRecognitionLauncher error", e)
+            dispatchVoiceError("ভয়েস সার্চ চালু করতে সমস্যা হয়েছে", cancelled = false)
         }
+    }
+
+    private fun dispatchVoiceResult(matches: List<String>?) {
+        val cleaned = mutableListOf<String>()
+        if (matches != null) {
+            for (raw in matches) {
+                val t = raw.trim()
+                if (t.isNotEmpty() && !cleaned.contains(t)) {
+                    cleaned.add(t)
+                    if (cleaned.size >= 5) break
+                }
+            }
+        }
+        if (cleaned.isEmpty()) {
+            dispatchVoiceError("কোনো কথা শোনা যায়নি, মাইকের কাছে স্পষ্ট করে বলুন", cancelled = false)
+            return
+        }
+        val altArr = JSONArray()
+        for (item in cleaned) {
+            altArr.put(item)
+        }
+        val payload = JSONObject()
+            .put("text", cleaned[0])
+            .put("alternatives", altArr)
+        dispatchJsCustomEvent("voter_native_voice_result", payload)
+    }
+
+    private fun dispatchVoiceError(message: String, cancelled: Boolean = false) {
+        val errPayload = JSONObject()
+            .put("message", message)
+            .put("cancelled", cancelled)
+        dispatchJsCustomEvent("voter_native_voice_error", errPayload)
+    }
+
+    private fun launchSystemVoiceIntent(lang: String) {
+        try {
+            val resolvedLang = if (lang.isNotBlank()) lang else "bn-BD"
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, resolvedLang)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, resolvedLang)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "ভোটারের নাম, পিতা বা ক্রমিক বলুন...")
+            }
+            voiceRecognitionLauncher.launch(intent)
+        } catch (e: Exception) {
+            Log.e("VoterApp", "launchSystemVoiceIntent error", e)
+            dispatchVoiceError("এই ফোনে গুগল ভয়েস সার্চ পাওয়া যায়নি", cancelled = false)
+        }
+    }
+
+    private fun startInAppSpeechRecognizer(lang: String) {
+        val resolvedLang = if (lang.isNotBlank()) lang else "bn-BD"
+        try {
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                launchSystemVoiceIntent(resolvedLang)
+                return
+            }
+
+            try {
+                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
+            } catch (ignored: Exception) {}
+            speechRecognizer = null
+
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = recognizer
+            isSpeechRecognizerListening = true
+            lastVoiceRmsEmitMs = 0L
+
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    dispatchJsSimpleEvent("voter_native_voice_ready")
+                }
+
+                override fun onBeginningOfSpeech() {}
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastVoiceRmsEmitMs < 65L) return
+                    lastVoiceRmsEmitMs = now
+                    val normalized = ((rmsdB + 2.0f) / 12.0f).coerceIn(0.0f, 1.0f)
+                    dispatchJsCustomEvent(
+                        "voter_native_voice_rms",
+                        JSONObject().put("level", normalized.toDouble())
+                    )
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) {}
+
+                override fun onEndOfSpeech() {
+                    dispatchJsSimpleEvent("voter_native_voice_processing")
+                }
+
+                override fun onError(error: Int) {
+                    isSpeechRecognizerListening = false
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                            dispatchVoiceError(
+                                "কোনো কথা শোনা যায়নি — মাইকের কাছে স্পষ্ট করে আবার বলুন",
+                                cancelled = false
+                            )
+                        }
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                            dispatchVoiceError(
+                                "ভয়েস সার্চের জন্য ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন",
+                                cancelled = false
+                            )
+                        }
+                        SpeechRecognizer.ERROR_AUDIO -> {
+                            dispatchVoiceError(
+                                "মাইক্রোফোন চালু করা যায়নি, আবার চেষ্টা করুন",
+                                cancelled = false
+                            )
+                        }
+                        else -> {
+                            // Gracefully fall back to Google's system voice recognizer dialog on OEM quirks
+                            Log.w("VoterApp", "In-app SpeechRecognizer error=$error, falling back to RecognizerIntent")
+                            launchSystemVoiceIntent(resolvedLang)
+                        }
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    isSpeechRecognizerListening = false
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    dispatchVoiceResult(matches)
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        ?: ""
+                    if (partial.isNotEmpty()) {
+                        dispatchJsCustomEvent(
+                            "voter_native_voice_partial",
+                            JSONObject().put("text", partial)
+                        )
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, resolvedLang)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, resolvedLang)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            }
+            recognizer.startListening(intent)
+        } catch (e: Exception) {
+            isSpeechRecognizerListening = false
+            Log.w("VoterApp", "startInAppSpeechRecognizer failed, falling back to intent", e)
+            launchSystemVoiceIntent(resolvedLang)
+        }
+    }
+
+    private fun startEnhancedVoiceSearch(lang: String) {
+        pendingVoiceLang = if (lang.isNotBlank()) lang else "bn-BD"
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+            val hasAudio = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasAudio) {
+                startInAppSpeechRecognizer(pendingVoiceLang)
+            } else {
+                voiceAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        } else {
+            launchSystemVoiceIntent(pendingVoiceLang)
+        }
+    }
+
+    private fun stopInAppSpeechRecognizer() {
+        try {
+            if (isSpeechRecognizerListening) {
+                speechRecognizer?.stopListening()
+            }
+        } catch (ignored: Exception) {}
+    }
+
+    private fun cancelInAppSpeechRecognizer() {
+        isSpeechRecognizerListening = false
+        try {
+            speechRecognizer?.cancel()
+        } catch (ignored: Exception) {}
     }
 
     // Bluetooth, Location & Notification Permissions Launcher
@@ -2106,6 +2311,11 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         activeDownloadCancelled.set(true)
         stopNearbyBluetoothScan()
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (ignored: Exception) {}
+        speechRecognizer = null
         if (isBtReceiverRegistered) {
             try {
                 unregisterReceiver(bluetoothEventReceiver)
@@ -2121,6 +2331,94 @@ class MainActivity : AppCompatActivity() {
         webView.stopLoading()
         webView.destroy()
         super.onDestroy()
+    }
+
+    /**
+     * Share a Base64-encoded JPG/PNG image natively via Android Share Sheet (WhatsApp, Messenger, imo, etc.)
+     * using FileProvider with proper ClipData + read URI permission grants.
+     */
+    private fun shareBase64ImageNative(
+        base64Data: String,
+        fileName: String,
+        mimeType: String,
+        title: String,
+        captionText: String
+    ): Boolean {
+        return try {
+            val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+            if (bytes.isEmpty()) return false
+
+            val cleanMime = mimeType.substringBefore(";").trim().ifBlank { "image/jpeg" }
+            val defaultExt = if (cleanMime.equals("image/png", ignoreCase = true)) ".png" else ".jpg"
+            val rawSafe = fileName
+                .replace(Regex("[^\\u0980-\\u09FFa-zA-Z0-9._-]"), "_")
+                .ifBlank { "voter_slip$defaultExt" }
+            val safeName = if (rawSafe.endsWith(".jpg", ignoreCase = true) ||
+                rawSafe.endsWith(".jpeg", ignoreCase = true) ||
+                rawSafe.endsWith(".png", ignoreCase = true)
+            ) {
+                rawSafe
+            } else {
+                "$rawSafe$defaultExt"
+            }
+
+            val shareDir = File(cacheDir, "shared_slips")
+            if (!shareDir.exists()) {
+                shareDir.mkdirs()
+            }
+
+            // Keep cache folder clean by pruning temporary shared slips older than 24 hours
+            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            shareDir.listFiles()?.forEach { old ->
+                try {
+                    if (old.isFile && old.lastModified() < cutoff) {
+                        old.delete()
+                    }
+                } catch (ignored: Exception) {}
+            }
+
+            val outFile = File(shareDir, safeName)
+            FileOutputStream(outFile).use { it.write(bytes) }
+
+            val imageUri: Uri = FileProvider.getUriForFile(
+                this,
+                "${applicationContext.packageName}.fileprovider",
+                outFile
+            )
+
+            val chooserTitle = title.trim().ifBlank { "ভোটার স্লিপ ফটো শেয়ার করুন" }
+            runOnUiThread {
+                try {
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = cleanMime
+                        putExtra(Intent.EXTRA_STREAM, imageUri)
+                        if (title.isNotBlank()) {
+                            putExtra(Intent.EXTRA_SUBJECT, title)
+                        }
+                        if (captionText.isNotBlank()) {
+                            putExtra(Intent.EXTRA_TEXT, captionText)
+                        }
+                        clipData = ClipData.newRawUri(safeName, imageUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(chooser)
+                } catch (e: Exception) {
+                    Log.e("VoterApp", "shareBase64ImageNative chooser error", e)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "ছবি শেয়ার করা যায়নি, আবার চেষ্টা করুন",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            true
+        } catch (e: Exception) {
+            Log.e("VoterApp", "shareBase64ImageNative error", e)
+            false
+        }
     }
 
     /**
@@ -2363,24 +2661,34 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun shareBase64Image(
+            base64Data: String,
+            fileName: String,
+            mimeType: String,
+            title: String,
+            captionText: String
+        ): Boolean {
+            return shareBase64ImageNative(base64Data, fileName, mimeType, title, captionText)
+        }
+
+        @JavascriptInterface
         fun startVoiceRecognition(lang: String) {
             runOnUiThread {
-                try {
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (lang.isNotBlank()) lang else "bn-BD")
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, "ভোটারের নাম, পিতা বা ক্রমিক বলুন...")
-                    }
-                    voiceRecognitionLauncher.launch(intent)
-                } catch (e: Exception) {
-                    Log.e("VoterApp", "startVoiceRecognition error", e)
-                    val errPayload = JSONObject().put("message", "এই ফোনে গুগল ভয়েস সার্চ পাওয়া যায়নি").toString()
-                    val quotedErr = JSONObject.quote(errPayload)
-                    webView.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('voter_native_voice_error', { detail: JSON.parse($quotedErr) }));",
-                        null
-                    )
-                }
+                startEnhancedVoiceSearch(lang)
+            }
+        }
+
+        @JavascriptInterface
+        fun stopVoiceRecognition() {
+            runOnUiThread {
+                stopInAppSpeechRecognizer()
+            }
+        }
+
+        @JavascriptInterface
+        fun cancelVoiceRecognition() {
+            runOnUiThread {
+                cancelInAppSpeechRecognizer()
             }
         }
 
@@ -2392,6 +2700,22 @@ class MainActivity : AppCompatActivity() {
                 val cleanMime = mimeType.substringBefore(";").ifBlank { "application/octet-stream" }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    if (cleanMime.startsWith("image/", ignoreCase = true)) {
+                        val imgValues = ContentValues().apply {
+                            put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+                            put(MediaStore.Images.Media.MIME_TYPE, cleanMime)
+                            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/VoterSlips")
+                        }
+                        val imgUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, imgValues)
+                        if (imgUri != null) {
+                            contentResolver.openOutputStream(imgUri)?.use { it.write(bytes) }
+                            runOnUiThread {
+                                Toast.makeText(context, "গ্যালারিতে ছবি সেভ হয়েছে: $safeName", Toast.LENGTH_LONG).show()
+                            }
+                            return true
+                        }
+                    }
+
                     val values = ContentValues().apply {
                         put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                         put(MediaStore.Downloads.MIME_TYPE, cleanMime)
@@ -2407,7 +2731,11 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                val dir = if (cleanMime.startsWith("image/", ignoreCase = true)) {
+                    getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
+                } else {
+                    getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                }
                 if (!dir.exists()) dir.mkdirs()
                 val outFile = File(dir, safeName)
                 FileOutputStream(outFile).use { it.write(bytes) }

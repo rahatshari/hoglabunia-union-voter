@@ -18,6 +18,8 @@ import {
   getDefaultPrintPrefs,
   saveDefaultPrintPrefs,
   DEFAULT_SLIP_FOOTER_TEXT,
+  DEFAULT_SLIP_CONFIG,
+  getSlipCardStylesheet,
 } from './voterSlipUtils';
 import { Voter, SlipDesignStyle } from '../types';
 
@@ -108,15 +110,21 @@ test('searchVotersForSlipQueue finds voters by serial, name, or father name', ()
   assert.ok(byFather.length >= 3);
 });
 
-test('Voter Card Studio provides ready-made templates with মাওঃ ইসমাইল হোসেন (বই মার্কা) as default and supports custom creation', () => {
+test('Voter Card Studio provides ready-made templates with মাওঃ ইসমাইল হোসেন (তালা মার্কা) as default and supports custom creation', () => {
   const defaults = resetDefaultCandidates();
   assert.strictEqual(defaults.length, 7);
   assert.strictEqual(SLIP_DESIGN_STYLES.length, 6);
-  assert.ok(ELECTION_SYMBOLS_GALLERY.length >= 10);
+  assert.ok(ELECTION_SYMBOLS_GALLERY.length >= 11);
+
+  const lockSymbol = ELECTION_SYMBOLS_GALLERY.find((s) => s.id === 'lock');
+  assert.ok(lockSymbol && lockSymbol.name === 'তালা');
+  assert.ok(lockSymbol.imageUrl.startsWith('data:image/svg+xml'));
 
   const defaultSlip = defaults[0];
   assert.ok((defaultSlip.candidateName || '').includes('ইসমাইল হোসেন'));
-  assert.strictEqual(defaultSlip.symbolName, 'বই');
+  assert.strictEqual(defaultSlip.symbolName, 'তালা');
+  assert.strictEqual(defaultSlip.symbolCallout, 'তালা মার্কায় ভোট দিন');
+  assert.strictEqual(defaultSlip.symbolPhotoUrl, lockSymbol.imageUrl);
   assert.strictEqual(defaultSlip.candidatePhotoUrl, './candidate-ismail-book.jpg');
   assert.strictEqual(defaultSlip.designStyle, 'classic_voter_card');
 
@@ -268,3 +276,20 @@ test('Slip customSettings supports Portrait/Landscape orientation, border styles
   assert.strictEqual(normalResolved.orientation, 'portrait');
   assert.strictEqual(normalResolved.borderStyle, 'double');
 });
+
+test('Regular print royal_framed_slip and classic_voter_card center Bismillah horizontally', () => {
+  const royalCand = {
+    ...DEFAULT_SLIP_CONFIG,
+    designStyle: 'royal_framed_slip' as const,
+    religiousHeader: 'বিসমিল্লাহির রাহমানির রাহিম',
+    cardBadgeText: '',
+  };
+  const html = renderSlipCardByStyleHTML(sampleFamilyVoters[0], royalCand, 'bw');
+  const css = getSlipCardStylesheet(royalCand, 'single', false);
+
+  assert.ok(html.includes('class="rf-bismillah">বিসমিল্লাহির রাহমানির রাহিম</span>'));
+  assert.ok(css.includes('.rf-top-strip {') && css.includes('justify-content: center;'));
+  assert.ok(css.includes('.rf-bismillah { width: 100%; text-align: center;'));
+  assert.ok(css.includes('.classic-bismillah {') && css.includes('text-align: center;'));
+});
+

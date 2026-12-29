@@ -173,6 +173,7 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
   const [btModalStep, setBtModalStep] = useState<ThermalPrintStep>('idle');
   const [btModalStatus, setBtModalStatus] = useState('');
   const [btRollPreviewUrl, setBtRollPreviewUrl] = useState<string | null>(null);
+  const [isSharingImage, setIsSharingImage] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Live WYSIWYG Thermal Canvas, Auto-Fit Stage & Metrics
@@ -864,32 +865,95 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
     printVoterSlips(votersToPrint, normalEffectiveCandidate, mode, colorMode);
   };
 
-  const handleDownloadImage = async () => {
+  const renderCurrentSlipAsJpeg = async (): Promise<{
+    dataUrl: string;
+    fileName: string;
+    title: string;
+    caption: string;
+  }> => {
     flushPendingCandidateSave();
-    const exportCanvas = document.createElement('canvas');
-    await drawThermalSlipToCanvas(
-      exportCanvas,
-      voterData,
-      activePrintOption === 'normal' ? normalEffectiveCandidate : candidate,
-      {
-        pixelScale: 3,
-        previewQuality: true,
+    const rawCanvas = document.createElement('canvas');
+    const effectiveCand: CandidateProfile =
+      activePrintOption === 'normal'
+        ? {
+            ...normalEffectiveCandidate,
+            customSettings: {
+              ...normalCustomSettings,
+              thermalColorMode: colorMode,
+            },
+          }
+        : candidate;
+
+    await drawThermalSlipToCanvas(rawCanvas, voterData, effectiveCand, {
+      pixelScale: 3,
+      previewQuality: true,
+    });
+
+    // Composite onto a solid pure-white padded canvas so JPEG has zero black alpha artifacts
+    // and looks crisp even inside WhatsApp dark mode chats
+    const pad = 24;
+    const jpgCanvas = document.createElement('canvas');
+    jpgCanvas.width = Math.max(1, rawCanvas.width) + pad * 2;
+    jpgCanvas.height = Math.max(1, rawCanvas.height) + pad * 2;
+    const jctx = jpgCanvas.getContext('2d');
+    if (jctx) {
+      jctx.fillStyle = '#FFFFFF';
+      jctx.fillRect(0, 0, jpgCanvas.width, jpgCanvas.height);
+      jctx.drawImage(rawCanvas, pad, pad);
+    }
+
+    const dataUrl = jpgCanvas.toDataURL('image/jpeg', 0.94);
+    const safeSerial = String(voterData.serialNo || 'card').replace(/[^\u0980-\u09FFa-zA-Z0-9_-]/g, '');
+    const safeName = String(voterData.name || '')
+      .trim()
+      .replace(/[^\u0980-\u09FFa-zA-Z0-9]+/g, '_')
+      .slice(0, 28);
+    const fileName = `voter_slip_${safeSerial || 'card'}${safeName ? `_${safeName}` : ''}.jpg`;
+    const title = `ভোটার স্লিপ — ${voterData.name || 'ভোটার'}`;
+    const areaTxt = voterData.villageName || effectiveCand.voterArea || '';
+    const caption = `ভোটার স্লিপ: ${voterData.name || '-'} (ক্রমিক: ${voterData.serialNo || '-'}${
+      areaTxt ? `, এলাকা: ${areaTxt}` : ''
+    })`;
+
+    return { dataUrl, fileName, title, caption };
+  };
+
+  const handleShareImage = async () => {
+    if (isSharingImage) return;
+    setIsSharingImage(true);
+    try {
+      const { dataUrl, fileName, title, caption } = await renderCurrentSlipAsJpeg();
+      const { shareImageDataUrlCrossPlatform } = await import('../lib/nativeBridge');
+      const outcome = await shareImageDataUrlCrossPlatform(
+        dataUrl,
+        fileName,
+        'image/jpeg',
+        title,
+        caption
+      );
+      if (outcome === 'native') {
+        showNotice('📤 হোয়াটসঅ্যাপ বা অন্য অ্যাপ বেছে নিয়ে JPG স্লিপ শেয়ার করুন!');
+      } else if (outcome === 'web_share') {
+        showNotice('✅ ভোটার স্লিপ (JPG ফটো) সফলভাবে শেয়ার হয়েছে!');
+      } else if (outcome === 'downloaded') {
+        showNotice('📥 JPG ফটো সেভ হয়েছে — এখন হোয়াটসঅ্যাপ বা অন্য অ্যাপে পাঠাতে পারবেন!');
       }
-    );
-    const dataUrl = exportCanvas.toDataURL('image/png');
-    const fileName = `voter_slip_${voterData.serialNo || 'card'}.png`;
-    import('../lib/nativeBridge')
-      .then(({ saveDataUrlFileCrossPlatform }) => {
-        saveDataUrlFileCrossPlatform(dataUrl, fileName, 'image/png');
-        showNotice('✅ এইচডি স্লিপ ইমেজ গ্যালারি/ডাউনলোডে সেভ হয়েছে!');
-      })
-      .catch(() => {
-        const link = document.createElement('a');
-        link.download = fileName;
-        link.href = dataUrl;
-        link.click();
-        showNotice('✅ এইচডি স্লিপ ইমেজ ডাউনলোড হয়েছে!');
-      });
+    } catch {
+      showNotice('⚠️ স্লিপ ফটো শেয়ার করা যায়নি, আবার চেষ্টা করুন।');
+    } finally {
+      setIsSharingImage(false);
+    }
+  };
+
+  const handleDownloadImage = async () => {
+    try {
+      const { dataUrl, fileName } = await renderCurrentSlipAsJpeg();
+      const { saveDataUrlFileCrossPlatform } = await import('../lib/nativeBridge');
+      saveDataUrlFileCrossPlatform(dataUrl, fileName, 'image/jpeg');
+      showNotice('✅ এইচডি JPG স্লিপ ফটো গ্যালারি/ডাউনলোডে সেভ হয়েছে!');
+    } catch {
+      showNotice('⚠️ স্লিপ ফটো সেভ করা যায়নি, আবার চেষ্টা করুন।');
+    }
   };
 
   // True WYSIWYG Normal Card HTML & Stylesheet memo (uses independent normalEffectiveCandidate!)
@@ -2009,21 +2073,21 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
             </div>
 
             {/* Bottom Print Action Bar */}
-            <div className="bg-white border-t border-slate-200 px-3 py-2.5 sm:px-5 sm:py-3 pb-[max(0.6rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-2 shrink-0">
+            <div className="bg-white border-t border-slate-200 px-2.5 py-2.5 sm:px-5 sm:py-3 pb-[max(0.6rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-1.5 sm:gap-2 shrink-0">
               {activePrintOption === 'bluetooth' ? (
                 <>
-                  <div className="flex items-center gap-2 flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
                     <button
                       type="button"
                       onClick={() => handlePrintBluetooth([voterData])}
                       disabled={isPrintingBt}
-                      className="flex-1 sm:flex-initial bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black px-4 sm:px-6 py-2.5 rounded-xl text-xs sm:text-sm shadow-md cursor-pointer transition flex items-center justify-center gap-1.5"
+                      className="flex-1 sm:flex-initial bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black px-3 sm:px-6 py-2.5 rounded-xl text-xs sm:text-sm shadow-md cursor-pointer transition flex items-center justify-center gap-1.5 min-w-0"
                     >
                       <span>⚡</span>
-                      <span>
+                      <span className="truncate">
                         {isPrintingBt
                           ? `প্রিন্ট ${btProgress}%...`
-                          : 'থার্মাল প্রিন্ট করুন'}
+                          : 'থার্মাল প্রিন্ট'}
                       </span>
                     </button>
 
@@ -2032,43 +2096,82 @@ export const VoterSlipModal: React.FC<VoterSlipModalProps> = ({
                         type="button"
                         onClick={() => handlePrintBluetooth(slipQueue)}
                         disabled={isPrintingBt}
-                        className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold px-3.5 py-2.5 rounded-xl text-xs cursor-pointer transition shrink-0"
+                        className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold px-2.5 sm:px-3.5 py-2.5 rounded-xl text-xs cursor-pointer transition shrink-0"
+                        title="কিউতে থাকা সব ভোটার একসাথে প্রিন্ট করুন"
                       >
-                        📋 একসাথে প্রিন্ট
+                        📋 একসাথে
                       </button>
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleDownloadImage}
-                    className="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition shrink-0"
-                  >
-                    💾 ছবি সেভ
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleShareImage}
+                      disabled={isSharingImage}
+                      data-testid="share-slip-jpg-btn"
+                      className="px-3 sm:px-3.5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-extrabold text-xs shadow-sm cursor-pointer transition flex items-center gap-1 shrink-0 active:scale-95"
+                      title="JPG ফটো হিসেবে হোয়াটসঅ্যাপ ও অন্যান্য অ্যাপে শেয়ার করুন"
+                    >
+                      <span>📤</span>
+                      <span>
+                        {isSharingImage ? '...' : 'শেয়ার'}
+                        <span className="hidden sm:inline"> (JPG)</span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDownloadImage}
+                      data-testid="save-slip-jpg-btn"
+                      className="px-2.5 sm:px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition shrink-0 active:scale-95"
+                      title="JPG ফটো হিসেবে সেভ করুন"
+                    >
+                      💾 <span className="hidden sm:inline">ছবি </span>সেভ
+                    </button>
+                  </div>
                 </>
               ) : (
                 <>
                   <button
                     type="button"
                     onClick={() => handleNormalPrint(effectiveBatchVoters, pageLayoutMode)}
-                    className="flex-1 sm:flex-initial bg-indigo-600 hover:bg-indigo-700 text-white font-black px-5 sm:px-7 py-2.5 rounded-xl text-xs sm:text-sm shadow-md cursor-pointer transition flex items-center justify-center gap-1.5"
+                    className="flex-1 sm:flex-initial bg-indigo-600 hover:bg-indigo-700 text-white font-black px-3.5 sm:px-7 py-2.5 rounded-xl text-xs sm:text-sm shadow-md cursor-pointer transition flex items-center justify-center gap-1.5 min-w-0"
                   >
                     <span>🖨️</span>
-                    <span>
+                    <span className="truncate">
                       {slipQueue.length > 1
-                        ? 'একসাথে সাধারণ প্রিন্ট করুন'
+                        ? 'একসাথে প্রিন্ট করুন'
                         : 'সাধারণ প্রিন্ট করুন'}
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleDownloadImage}
-                    className="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition shrink-0"
-                  >
-                    💾 ছবি সেভ
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleShareImage}
+                      disabled={isSharingImage}
+                      data-testid="share-slip-jpg-btn"
+                      className="px-3 sm:px-3.5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-extrabold text-xs shadow-sm cursor-pointer transition flex items-center gap-1 shrink-0 active:scale-95"
+                      title="JPG ফটো হিসেবে হোয়াটসঅ্যাপ ও অন্যান্য অ্যাপে শেয়ার করুন"
+                    >
+                      <span>📤</span>
+                      <span>
+                        {isSharingImage ? '...' : 'শেয়ার'}
+                        <span className="hidden sm:inline"> (JPG)</span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDownloadImage}
+                      data-testid="save-slip-jpg-btn"
+                      className="px-2.5 sm:px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition shrink-0 active:scale-95"
+                      title="JPG ফটো হিসেবে সেভ করুন"
+                    >
+                      💾 <span className="hidden sm:inline">ছবি </span>সেভ
+                    </button>
+                  </div>
                 </>
               )}
             </div>

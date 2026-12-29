@@ -56,6 +56,25 @@ export const ELECTION_SYMBOLS_GALLERY: ElectionSymbolPreset[] = [
     id: 'lock',
     name: 'তালা',
     callout: 'তালা মার্কায় ভোট দিন',
+    imageUrl: svgSymbolDataUri(`
+      <g fill="none" stroke="#111" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M36 52 V35 C36 18 46 10 60 10 C74 10 84 18 84 35 V52" stroke-width="5"/>
+        <path d="M46 52 V35 C46 24 52 19 60 19 C68 19 74 24 74 35 V52" stroke-width="4.2"/>
+        <rect x="22" y="50" width="76" height="58" rx="10" ry="10" fill="#fff" stroke="#111" stroke-width="5"/>
+        <rect x="30" y="58" width="60" height="42" rx="5.5" ry="5.5" fill="#f8fafc" stroke="#111" stroke-width="2.4"/>
+        <circle cx="36" cy="64" r="2.2" fill="#111" stroke="none"/>
+        <circle cx="84" cy="64" r="2.2" fill="#111" stroke="none"/>
+        <circle cx="36" cy="94" r="2.2" fill="#111" stroke="none"/>
+        <circle cx="84" cy="94" r="2.2" fill="#111" stroke="none"/>
+        <circle cx="60" cy="74" r="8.5" fill="#111" stroke="none"/>
+        <path d="M55.2 78.5 L52 94.5 L68 94.5 L64.8 78.5 Z" fill="#111" stroke="none"/>
+      </g>
+    `),
+  },
+  {
+    id: 'eagle',
+    name: 'ঈগল',
+    callout: 'ঈগল মার্কায় ভোট দিন',
     imageUrl: './symbol-default.png',
   },
   {
@@ -211,13 +230,19 @@ export const SLIP_DESIGN_STYLES: SlipDesignStyleMeta[] = [
 
 export const DEFAULT_SLIP_FOOTER_TEXT = 'ভোটকেন্দ্র আসার সময় স্লিপটি সঙ্গে আনবেন।';
 
-const BOOK_SYMBOL_URL =
-  ELECTION_SYMBOLS_GALLERY.find((s) => s.id === 'book')?.imageUrl || './symbol-default.png';
+const LOCK_SYMBOL_URL =
+  ELECTION_SYMBOLS_GALLERY.find((s) => s.id === 'lock')?.imageUrl || './symbol-default.png';
+const PINEAPPLE_SYMBOL_URL =
+  ELECTION_SYMBOLS_GALLERY.find((s) => s.id === 'pineapple')?.imageUrl || './symbol-default.png';
+const MOTORCYCLE_SYMBOL_URL =
+  ELECTION_SYMBOLS_GALLERY.find((s) => s.id === 'motorcycle')?.imageUrl || './symbol-default.png';
+const FOOTBALL_SYMBOL_URL =
+  ELECTION_SYMBOLS_GALLERY.find((s) => s.id === 'football')?.imageUrl || './symbol-default.png';
 
 export const DEFAULT_CANDIDATES: CandidateProfile[] = [
   {
-    id: 'cand_ismail_book_default',
-    templateTitle: '১. মাওঃ ইসমাইল হোসেন (বই মার্কা - ডিফল্ট স্লিপ)',
+    id: 'cand_ismail_lock_default',
+    templateTitle: '১. মাওঃ ইসমাইল হোসেন (তালা মার্কা - ডিফল্ট স্লিপ)',
     designStyle: 'classic_voter_card',
     voterInfoMode: 'auto',
     name: 'মাওঃ ইসমাইল হোসেন',
@@ -231,9 +256,9 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
     constituencyText: '০৭ নং ওয়ার্ড পাঠামারা হতে',
     electionSubtitle: 'আপনাদের দোয়া ও সমর্থন প্রত্যাশী',
     candidatePhotoUrl: './candidate-ismail-book.jpg',
-    symbolName: 'বই',
-    symbolPhotoUrl: BOOK_SYMBOL_URL,
-    symbolCallout: 'বই মার্কায় ভোট দিন',
+    symbolName: 'তালা',
+    symbolPhotoUrl: LOCK_SYMBOL_URL,
+    symbolCallout: 'তালা মার্কায় ভোট দিন',
     sloganText: 'স্বচ্ছতা, সেবা, জবাবদিহিতা ও মাদকমুক্ত ওয়ার্ড গড়ার প্রত্যয়ে',
     pollingCenter: 'পাঠামারা দারুল কোরআন সিনিয়র মাদ্রাসা',
     voterArea: 'পাঠামারা',
@@ -273,7 +298,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
   },
   {
     id: 'cand_ismail_classic_card',
-    templateTitle: '২. মেম্বার ভোটার কার্ড (তালা মার্কা - ক্লাসিক বাম ছবি)',
+    templateTitle: '৩. মেম্বার ভোটার কার্ড (তালা মার্কা - ক্লাসিক বাম ছবি)',
     designStyle: 'classic_voter_card',
     voterInfoMode: 'auto',
     name: 'মাওলানা মোঃ ইসমাইল',
@@ -288,7 +313,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
     electionSubtitle: 'সততা ও নিষ্ঠার সাথে গণমানুষের প্রিয় ও নিবেদিতপ্রাণ সেবক',
     candidatePhotoUrl: './candidate-default.jpg',
     symbolName: 'তালা',
-    symbolPhotoUrl: './symbol-default.png',
+    symbolPhotoUrl: LOCK_SYMBOL_URL,
     symbolCallout: 'তালা মার্কায় ভোট দিন',
     sloganText: 'আধুনিক, দুর্নীতিমুক্ত ও আদর্শ ওয়ার্ড গড়ার সুযোগ দিন',
     pollingCenter: 'দারুল কোরআন সিনিয়র মাদ্রাসা',
@@ -301,7 +326,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
   },
   {
     id: 'cand_ismail_pathamara',
-    templateTitle: '৩. আধুনিক ডুয়াল ব্যানার স্লিপ (তালা মার্কা - ডানে ছবি)',
+    templateTitle: '৪. আধুনিক ডুয়াল ব্যানার স্লিপ (তালা মার্কা - ডানে ছবি)',
     designStyle: 'upazila_horizontal',
     voterInfoMode: 'auto',
     name: 'মাওলানা মোঃ ইসমাইল',
@@ -316,7 +341,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
     electionSubtitle: 'সততা ও নিষ্ঠার সাথে গণমানুষের প্রিয় মেম্বার প্রার্থী',
     candidatePhotoUrl: './candidate-default.jpg',
     symbolName: 'তালা',
-    symbolPhotoUrl: './symbol-default.png',
+    symbolPhotoUrl: LOCK_SYMBOL_URL,
     symbolCallout: 'তালা মার্কায় ভোট দিন',
     sloganText: 'আপনার মূল্যবান ভোট দিয়ে সেবা করার সুযোগ দিন',
     pollingCenter: 'দারুল কোরআন সিনিয়র মাদ্রাসা',
@@ -329,7 +354,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
   },
   {
     id: 'cand_pineapple_poster',
-    templateTitle: '৪. পোস্টার ব্যানার স্লিপ (আনারস মার্কা - কালো ব্যানার)',
+    templateTitle: '৫. পোস্টার ব্যানার স্লিপ (আনারস মার্কা - কালো ব্যানার)',
     designStyle: 'poster_banner_card',
     voterInfoMode: 'auto',
     name: 'আলহাজ্ব মোঃ রফিকুল ইসলাম',
@@ -344,7 +369,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
     electionSubtitle: 'গরীব-দুঃখী মানুষের অকৃত্রিম বন্ধু ও সমাজসেবক',
     candidatePhotoUrl: './candidate-ataur.jpg',
     symbolName: 'আনারস',
-    symbolPhotoUrl: ELECTION_SYMBOLS_GALLERY[2].imageUrl,
+    symbolPhotoUrl: PINEAPPLE_SYMBOL_URL,
     symbolCallout: 'আনারস মার্কায় ভোট দিন',
     sloganText: 'উন্নয়ন ও শান্তির লক্ষ্যে আনারস মার্কায় আপনার মূল্যবান ভোট দিন',
     pollingCenter: 'দারুল কোরআন সিনিয়র মাদ্রাসা',
@@ -357,7 +382,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
   },
   {
     id: 'cand_motorcycle_table',
-    templateTitle: '৫. অফিসিয়াল ছক ভোটার কার্ড (মোটরসাইকেল মার্কা)',
+    templateTitle: '৬. অফিসিয়াল ছক ভোটার কার্ড (মোটরসাইকেল মার্কা)',
     designStyle: 'official_table_grid',
     voterInfoMode: 'auto',
     name: 'মোঃ দেলোয়ার হোসেন',
@@ -372,7 +397,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
     electionSubtitle: 'তরুণ প্রজন্মের অহংকার ও শিক্ষানুরাগী ব্যক্তিত্ব',
     candidatePhotoUrl: './candidate-default.jpg',
     symbolName: 'মোটরসাইকেল',
-    symbolPhotoUrl: ELECTION_SYMBOLS_GALLERY[3].imageUrl,
+    symbolPhotoUrl: MOTORCYCLE_SYMBOL_URL,
     symbolCallout: 'মোটরসাইকেল মার্কায় ভোট দিন',
     sloganText: 'স্মার্ট ও আধুনিক এলাকা গড়তে মোটরসাইকেল মার্কায় ভোট দিন',
     pollingCenter: 'দারুল কোরআন সিনিয়র মাদ্রাসা',
@@ -385,7 +410,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
   },
   {
     id: 'cand_football_royal',
-    templateTitle: '৬. রাজকীয় ফ্রেম ভোটার স্লিপ (ফুটবল মার্কা)',
+    templateTitle: '৭. রাজকীয় ফ্রেম ভোটার স্লিপ (ফুটবল মার্কা)',
     designStyle: 'royal_framed_slip',
     voterInfoMode: 'auto',
     name: 'মোঃ শফিকুল আলম',
@@ -400,7 +425,7 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
     electionSubtitle: 'ন্যায়পরায়ণ ও জনদরদী সমাজসেবক',
     candidatePhotoUrl: './candidate-default.jpg',
     symbolName: 'ফুটবল',
-    symbolPhotoUrl: ELECTION_SYMBOLS_GALLERY[4].imageUrl,
+    symbolPhotoUrl: FOOTBALL_SYMBOL_URL,
     symbolCallout: 'ফুটবল মার্কায় ভোট দিন',
     sloganText: 'সন্ত্রাস ও দুর্নীতিমুক্ত সমাজ গড়ার লক্ষ্যে ফুটবল মার্কায় ভোট দিন',
     pollingCenter: 'দারুল কোরআন সিনিয়র মাদ্রাসা',
@@ -415,9 +440,9 @@ export const DEFAULT_CANDIDATES: CandidateProfile[] = [
 
 export const DEFAULT_SLIP_CONFIG = DEFAULT_CANDIDATES[0];
 
-const CANDIDATES_STORAGE_KEY = 'union_candidates_list_v6';
-const ACTIVE_CANDIDATE_ID_KEY = 'union_active_candidate_id_v6';
-const LEGACY_CANDIDATES_STORAGE_KEY = 'union_candidates_list_v5';
+const CANDIDATES_STORAGE_KEY = 'union_candidates_list_v7';
+const ACTIVE_CANDIDATE_ID_KEY = 'union_active_candidate_id_v7';
+const LEGACY_CANDIDATES_STORAGE_KEY = 'union_candidates_list_v6';
 const SLIP_QUEUE_STORAGE_KEY = 'union_multi_voter_slip_queue_v1';
 
 // Helper for safe localStorage in both browser and Node unit tests
@@ -452,10 +477,15 @@ function normalizeCandidateDefaults(c: CandidateProfile): CandidateProfile {
       ? DEFAULT_SLIP_FOOTER_TEXT
       : c.footerCenterText;
   const cleanBadge = c.cardBadgeText === 'ভোটার স্লিপ' ? '' : c.cardBadgeText;
+  const fixedSymbolPhotoUrl =
+    c.symbolName === 'তালা' && c.symbolPhotoUrl === './symbol-default.png'
+      ? LOCK_SYMBOL_URL
+      : c.symbolPhotoUrl;
   return {
     ...c,
     cardBadgeText: cleanBadge,
     footerCenterText: cleanFooter,
+    symbolPhotoUrl: fixedSymbolPhotoUrl,
   };
 }
 
@@ -469,7 +499,7 @@ export function getAllCandidates(): CandidateProfile[] {
       }
     }
 
-    // Migrate user's custom templates from v5 while setting new মাওঃ ইসমাইল হোসেন (বই মার্কা) as active default
+    // Migrate user's custom templates from v6 while setting new মাওঃ ইসমাইল হোসেন (তালা মার্কা) as active default
     const legacyRaw = safeGetItem(LEGACY_CANDIDATES_STORAGE_KEY);
     if (legacyRaw) {
       const legacyParsed = JSON.parse(legacyRaw);
@@ -1109,7 +1139,7 @@ export function renderSlipCardByStyleHTML(
       <div class="slip-card style-royal-frame ${bwClass}">
         <div class="rf-inner">
           <div class="rf-top-strip">
-            <span>${config.religiousHeader || 'বিসমিল্লাহির রাহমানির রাহিম'}</span>
+            <span class="rf-bismillah">${config.religiousHeader || 'বিসমিল্লাহির রাহমানির রাহিম'}</span>
             ${config.cardBadgeText ? `<span class="rf-tag">${config.cardBadgeText}</span>` : ''}
           </div>
           <div class="rf-hero">
@@ -1551,10 +1581,14 @@ export function getSlipCardStylesheet(
       display: ${cs.showReligiousHeader === false ? 'none' : 'flex'};
       justify-content: center;
       align-items: center;
+      text-align: center;
+      width: 100%;
       position: relative;
       margin-bottom: 2px;
     }
     .classic-bismillah {
+      width: 100%;
+      text-align: center;
       font-size: ${(isCompactGrid ? 8.5 : 9.5) * hScale}px;
       font-weight: 700;
       color: #000;
@@ -1781,8 +1815,9 @@ export function getSlipCardStylesheet(
     /* STYLE 4: ROYAL FRAMED SLIP */
     .style-royal-frame { padding: 3px; border: 2.5px solid #000; ${borderCss} }
     .rf-inner { border: 1.2px solid #000; padding: 5px 7px; display: flex; flex-direction: column; height: 100%; justify-content: space-between; }
-    .rf-top-strip { display: ${cs.showReligiousHeader === false ? 'none' : 'flex'}; justify-content: space-between; font-size: ${8.5 * hScale}px; font-weight: 700; border-bottom: 1px dashed #444; padding-bottom: 2px; }
-    .rf-tag { background: #000; color: #fff; padding: 0 5px; font-weight: 800; }
+    .rf-top-strip { display: ${cs.showReligiousHeader === false ? 'none' : 'flex'}; position: relative; justify-content: center; align-items: center; text-align: center; width: 100%; font-size: ${8.5 * hScale}px; font-weight: 700; border-bottom: 1px dashed #444; padding-bottom: 2px; }
+    .rf-bismillah { width: 100%; text-align: center; display: block; }
+    .rf-tag { position: absolute; right: 0; top: 0; background: #000; color: #fff; padding: 0 5px; font-weight: 800; }
     .rf-hero { display: flex; flex-direction: ${cs.swapPhotoSymbol ? 'row-reverse' : 'row'}; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1.5px solid #000; }
     .rf-cand-img { display: ${cs.showCandidatePhoto === false ? 'none' : 'block'}; width: ${Math.round(90 * pScale)}px; height: ${Math.round(110 * pScale)}px; object-fit: cover; object-position: top center; border: 1.2px solid #000; flex-shrink: 0; }
     .rf-hero-text { flex: 1; text-align: center; }

@@ -17,6 +17,7 @@ import {
   VoterAnnotation,
 } from './types';
 import { isMigrated, prepareVoter } from './lib/bengaliUtils';
+import { RankedVoiceCandidate } from './lib/voiceSearchUtils';
 import { LoginScreen } from './components/LoginScreen';
 import { LoadingScreen } from './components/LoadingScreen';
 import { HomeScreen } from './components/HomeScreen';
@@ -1036,14 +1037,19 @@ export const App: React.FC = () => {
     safeLocalSet('voterAppSavedState', JSON.stringify(state));
   };
 
+  const [voiceCandidates, setVoiceCandidates] = useState<RankedVoiceCandidate[]>([]);
+
   const handleOpenGlobalSearch = (preset?: {
     searchField?: SearchFieldMode;
     query?: string;
     omni?: string;
+    gender?: string;
+    villageName?: string;
     ageGroup?: AgeGroupFilter;
     campaignFilter?: CampaignStatusFilter;
     profession?: string;
     fullList?: boolean;
+    voiceCandidates?: RankedVoiceCandidate[];
   }) => {
     const allList = Object.values(accessibleVillagesData).flat();
     if (allList.length === 0) {
@@ -1055,11 +1061,16 @@ export const App: React.FC = () => {
       : preset?.searchField || 'name';
     const resolvedQuery =
       preset?.profession || preset?.query || preset?.omni || '';
+    const targetVillage =
+      preset?.villageName && accessibleVillagesData[preset.villageName]
+        ? preset.villageName
+        : 'all';
 
     const nextSearch: AppSearchFilters = {
       ...EMPTY_FILTERS,
       searchField: resolvedField,
       query: resolvedQuery,
+      gender: preset?.gender || '',
       ageGroup: preset?.ageGroup || '',
       campaignFilter: preset?.campaignFilter || '',
     };
@@ -1068,23 +1079,34 @@ export const App: React.FC = () => {
       fullList: preset?.fullList ?? true,
       migrated: false,
     };
-    setSearchTitle('সকল গ্রাম');
-    setActiveVillageKey('all');
+    setVoiceCandidates(preset?.voiceCandidates || []);
+    setSearchTitle(targetVillage === 'all' ? 'সকল গ্রাম' : targetVillage);
+    setActiveVillageKey(targetVillage);
     setSavedSearch(nextSearch);
     setSavedSettings(nextSettings);
     setActiveScreen('search');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    window.history.pushState({ screen: 'search', village: 'all' }, 'Search', '#search');
+    window.history.pushState({ screen: 'search', village: targetVillage }, 'Search', '#search');
 
     const state: SavedAppState = {
-      activeVillage: 'all',
+      activeVillage: targetVillage,
       search: nextSearch,
       settings: nextSettings,
     };
     safeLocalSet('voterAppSavedState', JSON.stringify(state));
   };
 
-  const handleSwitchVillageInSearch = (targetKey: string) => {
+  const handleSwitchVillageInSearch = (
+    targetKey: string,
+    nextSearchOverride?: AppSearchFilters,
+    nextVoiceCandidates?: RankedVoiceCandidate[]
+  ) => {
+    if (nextSearchOverride) {
+      setSavedSearch(nextSearchOverride);
+    }
+    if (nextVoiceCandidates) {
+      setVoiceCandidates(nextVoiceCandidates);
+    }
     if (targetKey === 'all') {
       setSearchTitle('সকল গ্রাম');
       setActiveVillageKey('all');
@@ -1114,6 +1136,7 @@ export const App: React.FC = () => {
   const handleBackToHome = () => {
     setActiveScreen('home');
     setActiveVillageKey('');
+    setVoiceCandidates([]);
     safeLocalRemove('voterAppSavedState');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (window.location.hash) {
@@ -1383,6 +1406,7 @@ export const App: React.FC = () => {
               villageTitle={searchTitle}
               villageKey={activeVillageKey}
               voters={currentVoters}
+              allVillagesData={accessibleVillagesData}
               villageNames={Object.keys(accessibleVillagesData)}
               villageOptions={villageMenuOptions}
               onSwitchVillage={handleSwitchVillageInSearch}
@@ -1392,6 +1416,7 @@ export const App: React.FC = () => {
               onOpenVoterDetail={handleOpenVoterDetail}
               initialSearch={savedSearch}
               initialSettings={savedSettings}
+              initialVoiceCandidates={voiceCandidates}
               onBack={handleBackToHome}
               onOpenAnalytics={handleOpenAnalytics}
               onOpenSlipModal={handleOpenSlipModal}

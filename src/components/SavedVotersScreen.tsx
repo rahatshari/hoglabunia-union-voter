@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   List,
   MapPin,
+  Mic,
   Pin,
   Printer,
   Search,
@@ -49,6 +50,8 @@ import {
   toggleVoterSupporter,
   toggleVoterVoted,
 } from '../lib/voterTrackerStore';
+import { rankVoiceAlternatives } from '../lib/voiceSearchUtils';
+import { VoiceSearchModal } from './VoiceSearchModal';
 import { VoterCard } from './VoterCard';
 import { VoterDetailTab } from './VoterDetailSheet';
 
@@ -121,6 +124,7 @@ export const SavedVotersScreen: React.FC<SavedVotersScreenProps> = ({
   const [voteStatusFilter, setVoteStatusFilter] = useState<SavedVoteStatusFilter>('all');
   const [sortMode, setSortMode] = useState<SavedSortMode>('serial');
   const [query, setQuery] = useState('');
+  const [isVoiceListening, setIsVoiceListening] = useState(false);
   const [viewMode, setViewMode] = useState<VoterViewMode>('card');
   const [visibleLimit, setVisibleLimit] = useState<number>(120);
   const [collapsedVillages, setCollapsedVillages] = useState<Record<string, boolean>>({});
@@ -878,6 +882,14 @@ export const SavedVotersScreen: React.FC<SavedVotersScreenProps> = ({
                 <X className="w-4 h-4" />
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setIsVoiceListening(true)}
+              className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[var(--md-primary-container)]/70 hover:bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)] transition cursor-pointer"
+              title="স্মার্ট বাংলা ভয়েস সার্চ"
+            >
+              <Mic className="w-3.5 h-3.5" />
+            </button>
           </div>
 
           {allowSlipPrint && section === 'queue' && scopedSlipQueue.length > 0 && (
@@ -1197,6 +1209,36 @@ export const SavedVotersScreen: React.FC<SavedVotersScreenProps> = ({
           })}
         </div>
       )}
+
+      <VoiceSearchModal
+        isOpen={isVoiceListening}
+        activeField="name"
+        scopeLabel={
+          villageGroupingMode === 'separate' && selectedVillage
+            ? `সংরক্ষিত • ${selectedVillage}`
+            : 'সংরক্ষিত ভোটার'
+        }
+        onClose={() => setIsVoiceListening(false)}
+        onResult={(primary, alternatives) => {
+          const { best } = rankVoiceAlternatives(
+            alternatives.length > 0 ? alternatives : [primary],
+            {
+              voters: scopedVoters,
+              villagesData,
+              defaultField: 'name',
+              villageNames: orderedVillageNames,
+            }
+          );
+          if (best.villageName && orderedVillageNames.includes(best.villageName)) {
+            setSelectedVillage(best.villageName);
+          }
+          if (best.gender === 'পুরুষ' || best.gender === 'মহিলা') {
+            setGenderFilter(best.gender);
+          }
+          setQuery(best.query);
+          showToast(`🎙️ ${best.summaryHint}`);
+        }}
+      />
     </div>
   );
 };
